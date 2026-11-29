@@ -95,6 +95,7 @@ export class CiroFuelTransactionsRepository {
             status: TransactionStatus.PROCESSING,
             paymentProcessingStartedAt: new Date(),
           },
+          $inc: { paymentAttempt: 1 },
         },
         { returnDocument: 'after', runValidators: true },
       )

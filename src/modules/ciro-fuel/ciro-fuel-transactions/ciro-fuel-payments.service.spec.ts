@@ -1,15 +1,11 @@
 import { Types } from 'mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
-import {
-  WalletCurrency,
-  WalletReservationStatus,
-} from '../wallets/schemas/wallet.schema';
-import {
-  InsufficientWalletBalanceException,
-  WalletsService,
-} from '../wallets/wallets.service';
 import { CiroFuelTransactionsRepository } from './ciro-fuel-transactions.repository';
 import { CiroFuelPaymentsService } from './ciro-fuel-payments.service';
+import {
+  CiroFuelPaymentWalletService,
+  InsufficientFuelWalletBalanceException,
+} from './ciro-fuel-payment-wallet.service';
 import { CIRO_FUEL_TRANSFER_PROVIDER } from './payment-transfer.provider';
 
 describe('CiroFuelPaymentsService', () => {
@@ -20,6 +16,7 @@ describe('CiroFuelPaymentsService', () => {
     _id: transactionId,
     amountPaid: 12.34,
     owner: new Types.ObjectId(ownerId),
+    paymentAttempt: 1,
   };
   const repository = {
     claimForPayment: jest.fn(),
@@ -28,7 +25,7 @@ describe('CiroFuelPaymentsService', () => {
     markPaymentFailed: jest.fn(),
     returnPaymentToPending: jest.fn(),
   };
-  const walletsService = {
+  const paymentWallet = {
     reservePayment: jest.fn(),
     settlePayment: jest.fn(),
     releasePayment: jest.fn(),
@@ -42,11 +39,9 @@ describe('CiroFuelPaymentsService', () => {
     repository.markPaymentCompleted.mockResolvedValue(transaction);
     repository.markPaymentFailed.mockResolvedValue(transaction);
     repository.returnPaymentToPending.mockResolvedValue(transaction);
-    walletsService.reservePayment.mockResolvedValue(
-      WalletReservationStatus.RESERVED,
-    );
-    walletsService.settlePayment.mockResolvedValue({});
-    walletsService.releasePayment.mockResolvedValue({});
+    paymentWallet.reservePayment.mockResolvedValue({ attempt: 1 });
+    paymentWallet.settlePayment.mockResolvedValue(undefined);
+    paymentWallet.releasePayment.mockResolvedValue(undefined);
     transferProvider.transfer.mockResolvedValue({
       providerReference: `mock-${transactionId}`,
     });
@@ -58,7 +53,7 @@ describe('CiroFuelPaymentsService', () => {
           provide: CiroFuelTransactionsRepository,
           useValue: repository,
         },
-        { provide: WalletsService, useValue: walletsService },
+        { provide: CiroFuelPaymentWalletService, useValue: paymentWallet },
         {
           provide: CIRO_FUEL_TRANSFER_PROVIDER,
           useValue: transferProvider,
@@ -72,33 +67,35 @@ describe('CiroFuelPaymentsService', () => {
   it('reserves, transfers, settles, then completes the pending transaction', async () => {
     await service.processPendingTransaction(transactionId);
 
-    expect(walletsService.reservePayment).toHaveBeenCalledWith(
+    expect(paymentWallet.reservePayment).toHaveBeenCalledWith(
       ownerId,
       transactionId,
       1234,
+      1,
     );
     expect(transferProvider.transfer).toHaveBeenCalledWith({
       sourceCardReference: 'bank_card1',
       destinationCardReference: 'bank_card2',
       amountMinor: 1234,
-      currency: WalletCurrency.SAR,
+      currency: 'SAR',
       idempotencyKey: transactionId,
     });
     expect(repository.markTransferSucceeded).toHaveBeenCalledWith(
       transactionId,
       `mock-${transactionId}`,
     );
-    expect(walletsService.settlePayment).toHaveBeenCalledWith(
+    expect(paymentWallet.settlePayment).toHaveBeenCalledWith(
       ownerId,
       transactionId,
       1234,
+      1,
     );
     expect(repository.markPaymentCompleted).toHaveBeenCalledWith(transactionId);
   });
 
   it('marks insufficient-wallet transactions failed without transferring', async () => {
-    walletsService.reservePayment.mockRejectedValue(
-      new InsufficientWalletBalanceException(),
+    paymentWallet.reservePayment.mockRejectedValue(
+      new InsufficientFuelWalletBalanceException(),
     );
 
     await expect(
@@ -117,15 +114,30 @@ describe('CiroFuelPaymentsService', () => {
       transferError,
     );
 
-    expect(walletsService.releasePayment).toHaveBeenCalledWith(
+    expect(paymentWallet.releasePayment).toHaveBeenCalledWith(
       ownerId,
       transactionId,
       1234,
+      1,
     );
     expect(repository.returnPaymentToPending).toHaveBeenCalledWith(
       transactionId,
     );
-    expect(walletsService.settlePayment).not.toHaveBeenCalled();
+    expect(paymentWallet.settlePayment).not.toHaveBeenCalled();
+  });
+
+  it('does not release the hold when provider success cannot be recorded', async () => {
+    repository.markTransferSucceeded.mockResolvedValue(null);
+
+    await expect(
+      service.processPendingTransaction(transactionId),
+    ).rejects.toThrow('Transaction changed while recording transfer success');
+
+    expect(paymentWallet.releasePayment).not.toHaveBeenCalled();
+    expect(repository.returnPaymentToPending).toHaveBeenCalledWith(
+      transactionId,
+    );
+    expect(paymentWallet.settlePayment).not.toHaveBeenCalled();
   });
 
   it('does not repeat a transfer after its success was recorded', async () => {
@@ -137,10 +149,11 @@ describe('CiroFuelPaymentsService', () => {
     await service.processPendingTransaction(transactionId);
 
     expect(transferProvider.transfer).not.toHaveBeenCalled();
-    expect(walletsService.settlePayment).toHaveBeenCalledWith(
+    expect(paymentWallet.settlePayment).toHaveBeenCalledWith(
       ownerId,
       transactionId,
       1234,
+      1,
     );
     expect(repository.markPaymentCompleted).toHaveBeenCalledWith(transactionId);
   });
@@ -150,7 +163,7 @@ describe('CiroFuelPaymentsService', () => {
 
     await service.processPendingTransaction(transactionId);
 
-    expect(walletsService.reservePayment).not.toHaveBeenCalled();
+    expect(paymentWallet.reservePayment).not.toHaveBeenCalled();
     expect(transferProvider.transfer).not.toHaveBeenCalled();
   });
 });
