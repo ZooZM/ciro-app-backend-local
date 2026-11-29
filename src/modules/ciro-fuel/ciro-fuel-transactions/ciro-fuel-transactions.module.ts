@@ -9,9 +9,10 @@ import {
 } from './schemas/ciro-fuel-transaction.schema';
 import { CiroFuelTransactionsRepository } from './ciro-fuel-transactions.repository';
 import { TransactionsModule } from '../../transactions/transactions.module';
-import { WalletsModule } from '../wallets/wallets.module';
+import { WalletModule } from '../../wallet/wallet.module';
 import { CIRO_FUEL_PAYMENT_QUEUE } from './ciro-fuel-payment.constants';
 import { CiroFuelPaymentsService } from './ciro-fuel-payments.service';
+import { CiroFuelPaymentWalletService } from './ciro-fuel-payment-wallet.service';
 import { CiroFuelPaymentsProcessor } from './ciro-fuel-payments.processor';
 import { CIRO_FUEL_TRANSFER_PROVIDER } from './payment-transfer.provider';
 import { MockCardTransferProvider } from './mock-card-transfer.provider';
@@ -19,7 +20,7 @@ import { MockCardTransferProvider } from './mock-card-transfer.provider';
 @Module({
   imports: [
     TransactionsModule,
-    WalletsModule,
+    WalletModule,
     BullModule.registerQueue({ name: CIRO_FUEL_PAYMENT_QUEUE }),
     MongooseModule.forFeature([
       {
@@ -32,6 +33,7 @@ import { MockCardTransferProvider } from './mock-card-transfer.provider';
   providers: [
     CiroFuelTransactionsService,
     CiroFuelTransactionsRepository,
+    CiroFuelPaymentWalletService,
     CiroFuelPaymentsService,
     CiroFuelPaymentsProcessor,
     {

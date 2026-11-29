@@ -1,15 +1,11 @@
 import { ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { toCents } from '../payment-verifications/utils/money.util';
-import {
-  WalletCurrency,
-  WalletReservationStatus,
-} from '../wallets/schemas/wallet.schema';
-import {
-  InsufficientWalletBalanceException,
-  WalletsService,
-} from '../wallets/wallets.service';
 import { CiroFuelTransactionsRepository } from './ciro-fuel-transactions.repository';
+import {
+  CiroFuelPaymentWalletService,
+  InsufficientFuelWalletBalanceException,
+} from './ciro-fuel-payment-wallet.service';
 import { CIRO_FUEL_TRANSFER_PROVIDER } from './payment-transfer.provider';
 import type { CiroFuelTransferProvider } from './payment-transfer.provider';
 import { CIRO_FUEL_PAYMENT_PROCESSING_LEASE_MS } from './ciro-fuel-payment.constants';
@@ -33,7 +29,7 @@ export class CiroFuelPaymentsService {
 
   constructor(
     private readonly ciroFuelransactionsRepository: CiroFuelTransactionsRepository,
-    private readonly walletsService: WalletsService,
+    private readonly paymentWallet: CiroFuelPaymentWalletService,
     @Inject(CIRO_FUEL_TRANSFER_PROVIDER)
     private readonly transferProvider: CiroFuelTransferProvider,
   ) {}
@@ -63,15 +59,16 @@ export class CiroFuelPaymentsService {
 
     // The wallet is charged to the car owner, who can differ from the driver.
     const ownerId = referenceId(transaction.owner);
-    let reservationStatus: WalletReservationStatus;
+    let hold: { attempt: number };
     try {
-      reservationStatus = await this.walletsService.reservePayment(
+      hold = await this.paymentWallet.reservePayment(
         ownerId,
         transactionId,
         amountMinor,
+        transaction.paymentAttempt,
       );
     } catch (error) {
-      if (error instanceof InsufficientWalletBalanceException) {
+      if (error instanceof InsufficientFuelWalletBalanceException) {
         // Insufficient funds is a terminal business outcome, not a retryable error.
         await this.ciroFuelransactionsRepository.markPaymentFailed(transactionId);
         return;
@@ -81,50 +78,52 @@ export class CiroFuelPaymentsService {
       throw error;
     }
 
-    // A prior attempt may have completed the debit before recording completion.
-    if (reservationStatus === WalletReservationStatus.SETTLED) {
-      await this.markCompleted(transactionId);
-      return;
-    }
-
     // A recorded success lets retries continue to wallet settlement without
-    // repeating the external transfer; the transaction ID is also its
-    // provider idempotency key for retries before that success is recorded.
+    // repeating the external transfer. The ledger debit has already posted
+    // against the clearing account, so settlement verifies the active hold.
     if (!transaction.transferSucceededAt) {
+      let transfer: Awaited<ReturnType<CiroFuelTransferProvider['transfer']>>;
       try {
-        const transfer = await this.transferProvider.transfer({
+        transfer = await this.transferProvider.transfer({
           sourceCardReference: 'bank_card1',
           destinationCardReference: 'bank_card2',
           amountMinor,
-          currency: WalletCurrency.SAR,
+          currency: 'SAR',
           idempotencyKey: transactionId,
         });
-        // Persist transfer success before settlement so a later retry can skip
-        // the transfer and finish settling the already-reserved funds.
-        const marked = await this.ciroFuelransactionsRepository.markTransferSucceeded(
-          transactionId,
-          transfer.providerReference,
-        );
-        if (!marked) {
-          throw new ConflictException(
-            'Transaction changed while recording transfer success',
-          );
-        }
       } catch (error) {
-        await this.walletsService.releasePayment(
+        await this.paymentWallet.releasePayment(
           ownerId,
           transactionId,
           amountMinor,
+          hold.attempt,
         );
         await this.ciroFuelransactionsRepository.returnPaymentToPending(transactionId);
         throw error;
       }
+
+      // Persist transfer success before settlement so a later retry can skip
+      // the transfer and finish settling the already-reserved funds.
+      const marked =
+        await this.ciroFuelransactionsRepository.markTransferSucceeded(
+          transactionId,
+          transfer.providerReference,
+        );
+      if (!marked) {
+        await this.ciroFuelransactionsRepository.returnPaymentToPending(
+          transactionId,
+        );
+        throw new ConflictException(
+          'Transaction changed while recording transfer success',
+        );
+      }
     }
 
-    await this.walletsService.settlePayment(
+    await this.paymentWallet.settlePayment(
       ownerId,
       transactionId,
       amountMinor,
+      hold.attempt,
     );
     await this.markCompleted(transactionId);
   }

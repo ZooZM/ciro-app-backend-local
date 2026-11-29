@@ -136,7 +136,9 @@ const DEV_MODULES = devModules();
     MongooseModule.forRootAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
-        uri: configService.get<string>('MONGODB_URI'),
+        uri: configService.get<string>('MONGODB_URI_REPLICA'),
+        retryWrites: true,
+        w: 'majority',
       }),
       inject: [ConfigService],
     }),

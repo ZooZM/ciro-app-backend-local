@@ -73,6 +73,9 @@ export class CiroFuelTransaction {
   @Prop({ type: Date })
   paymentProcessingStartedAt?: Date;
 
+  @Prop({ type: Number, default: 0 })
+  paymentAttempt: number;
+
   @Prop({ type: Date })
   transferSucceededAt?: Date;
 
