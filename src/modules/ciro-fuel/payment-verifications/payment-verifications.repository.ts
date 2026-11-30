@@ -70,7 +70,7 @@ export class PaymentVerificationsRepository {
           updatedAt: { $gte: notIdleSince },
         },
         { $set: changes },
-        { new: true, runValidators: true },
+        { returnDocument: 'after', runValidators: true },
       )
       .exec();
   }

@@ -13,6 +13,8 @@ export type PaymentVerificationDocument = HydratedDocument<PaymentVerification>;
 // timestamps is required: session expiry is based on createdAt
 @Schema({ timestamps: true })
 export class PaymentVerification {
+  _id: Types.ObjectId;
+
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: Car.name, required: true })
   car: Types.ObjectId | Car;
 
@@ -85,7 +87,6 @@ export class PaymentVerification {
   @Prop({ type: Date })
   completedAt?: Date;
 
-  // Managed by `timestamps: true`; declared only so TypeScript knows about it.
   createdAt?: Date;
   updatedAt?: Date;
 }

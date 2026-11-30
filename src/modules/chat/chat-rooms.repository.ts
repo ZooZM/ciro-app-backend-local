@@ -81,7 +81,7 @@ export class ChatRoomsRepository extends BaseRepository<ChatRoomDocument> {
       .findByIdAndUpdate(
         roomId,
         { $addToSet: { participants: { $each: userIds } } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .exec();
   }
@@ -97,7 +97,7 @@ export class ChatRoomsRepository extends BaseRepository<ChatRoomDocument> {
       .findByIdAndUpdate(
         roomId,
         { $pull: { participants: userId } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .exec();
   }
@@ -113,7 +113,7 @@ export class ChatRoomsRepository extends BaseRepository<ChatRoomDocument> {
       .findByIdAndUpdate(
         roomId,
         { $pull: { admins: phoneNumber } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .exec();
   }
@@ -129,7 +129,7 @@ export class ChatRoomsRepository extends BaseRepository<ChatRoomDocument> {
       .findByIdAndUpdate(
         roomId,
         { $addToSet: { admins: phoneNumber } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .exec();
   }
