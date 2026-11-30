@@ -103,7 +103,7 @@ export class UsersRepository extends BaseRepository<UserDocument> {
           'subscription.translationSecondsBalance': { $gte: seconds },
         },
         { $inc: { 'subscription.translationSecondsBalance': -seconds } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .select('subscription.translationSecondsBalance')
       .lean()
@@ -117,7 +117,7 @@ export class UsersRepository extends BaseRepository<UserDocument> {
       .findByIdAndUpdate(
         userId,
         { $set: { 'subscription.translationSecondsBalance': 0 } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .select('subscription.translationSecondsBalance')
       .lean()

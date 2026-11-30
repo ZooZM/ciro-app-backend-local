@@ -9,6 +9,8 @@ export type DriverInvitationLean = DriverInvitation & { _id: Types.ObjectId };
 
 @Schema({ timestamps: true })
 export class DriverInvitation {
+  _id: Types.ObjectId;
+
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: User.name, required: true })
   owner: Types.ObjectId;
 
@@ -25,6 +27,9 @@ export class DriverInvitation {
     default: DriverInvitationStatus.SENT,
   })
   status: DriverInvitationStatus;
+
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export const DriverInvitationSchema =

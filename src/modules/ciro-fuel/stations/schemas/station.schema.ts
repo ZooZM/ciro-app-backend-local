@@ -30,6 +30,8 @@ export type StationLean = Station & { _id: Types.ObjectId };
 
 @Schema({ timestamps: true })
 export class Station {
+  _id: Types.ObjectId;
+
   @Prop({ type: String, required: true })
   name: string;
 
@@ -58,6 +60,9 @@ export class Station {
 
   @Prop({ type: Boolean, required: true, default: true })
   isActive: boolean;
+
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export const StationSchema = SchemaFactory.createForClass(Station);

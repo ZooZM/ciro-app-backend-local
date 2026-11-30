@@ -104,7 +104,7 @@ export class MessagesRepository extends BaseRepository<MessageDocument> {
           isDeleted: false,
         },
         { $set: { isDeleted: true, content: '' } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .exec();
   }

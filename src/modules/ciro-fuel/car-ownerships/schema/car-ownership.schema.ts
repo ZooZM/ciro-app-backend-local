@@ -8,6 +8,8 @@ export type CarOwnershipLean = CarOwnership & { _id: Types.ObjectId };
 
 @Schema({ timestamps: true })
 export class CarOwnership {
+  _id: Types.ObjectId;
+
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: User.name, required: true })
   owner: Types.ObjectId | User;
 
@@ -16,6 +18,9 @@ export class CarOwnership {
 
   @Prop({ type: String, required: true, trim: true })
   category: string;
+
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export const CarOwnershipSchema = SchemaFactory.createForClass(CarOwnership);

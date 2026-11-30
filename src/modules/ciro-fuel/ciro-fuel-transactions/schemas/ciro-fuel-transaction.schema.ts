@@ -12,7 +12,7 @@ export type CiroFuelTransactionDocument = HydratedDocument<CiroFuelTransaction>;
 
 @Schema()
 export class CiroFuelTransaction {
-  @Prop({ type: String, required: true, unique: true })
+  @Prop({ type: String, required: true })
   _id: UUID;
 
   @Prop({ type: Number, required: true })
@@ -32,7 +32,6 @@ export class CiroFuelTransaction {
     type: MongooseSchema.Types.ObjectId,
     ref: Car.name,
     required: true,
-    index: true,
   })
   car: Car | Types.ObjectId;
 
@@ -40,7 +39,6 @@ export class CiroFuelTransaction {
     type: MongooseSchema.Types.ObjectId,
     ref: User.name,
     required: true,
-    index: true,
   })
   driver: User | Types.ObjectId;
 
@@ -48,7 +46,6 @@ export class CiroFuelTransaction {
     type: MongooseSchema.Types.ObjectId,
     ref: User.name,
     required: true,
-    index: true,
   })
   owner: User | Types.ObjectId;
 
@@ -81,10 +78,16 @@ export class CiroFuelTransaction {
 
   @Prop({ type: String })
   transferProviderReference?: string;
+
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export const CiroFuelTransactionSchema =
   SchemaFactory.createForClass(CiroFuelTransaction);
 
+CiroFuelTransactionSchema.index({ car: 1 });
+CiroFuelTransactionSchema.index({ driver: 1 });
+CiroFuelTransactionSchema.index({ owner: 1 });
 CiroFuelTransactionSchema.index({ paymentVerification: 1 }, { unique: true });
 CiroFuelTransactionSchema.index({ status: 1, paymentProcessingStartedAt: 1 });

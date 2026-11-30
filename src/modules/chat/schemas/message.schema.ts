@@ -75,7 +75,7 @@ export const StatusRefSchema = SchemaFactory.createForClass(StatusRef);
 
 @Schema({ timestamps: true })
 export class Message {
-  @Prop({ type: Types.ObjectId, ref: 'ChatRoom', required: true, index: true })
+  @Prop({ type: Types.ObjectId, ref: 'ChatRoom', required: true })
   chatRoomId: Types.ObjectId;
 
   @Prop({ type: Types.ObjectId, ref: 'User', required: true })
@@ -129,6 +129,8 @@ export class Message {
   statusRef?: StatusRef;
 }
 export const MessageSchema = SchemaFactory.createForClass(Message);
+
+MessageSchema.index({ chatRoomId: 1 });
 
 // Compound index for efficient room message pagination queries
 MessageSchema.index({ chatRoomId: 1, _id: -1 });

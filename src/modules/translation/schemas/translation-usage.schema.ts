@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
+import { TransactionSchema } from 'src/modules/transactions/schema/transaction.schema';
 
 /** Reason a translation usage session ended (data-model.md §1.2). */
 export enum TranslationUsageEndReason {
@@ -19,10 +20,10 @@ export type TranslationUsageDocument = TranslationUsage & Document;
  */
 @Schema({ timestamps: true })
 export class TranslationUsage {
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+  @Prop({ type: Types.ObjectId, ref: 'User', required: true })
   listenerId: Types.ObjectId;
 
-  @Prop({ type: String, required: true, index: true })
+  @Prop({ type: String, required: true })
   roomId: string;
 
   @Prop({ type: String, required: true })
@@ -60,5 +61,7 @@ export class TranslationUsage {
 export const TranslationUsageSchema =
   SchemaFactory.createForClass(TranslationUsage);
 
+TransactionSchema.index({ listenerId: 1 });
+TransactionSchema.index({ roomId: 1 });
 TranslationUsageSchema.index({ listenerId: 1, startedAt: -1 });
 TranslationUsageSchema.index({ roomId: 1 });

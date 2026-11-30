@@ -52,7 +52,7 @@ export const ModerationResultSchema =
 
 @Schema({ timestamps: { createdAt: true, updatedAt: true } })
 export class Reel {
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+  @Prop({ type: Types.ObjectId, ref: 'User', required: true })
   creatorId: Types.ObjectId;
 
   @Prop({ required: true })
@@ -130,6 +130,8 @@ export class Reel {
 }
 
 export const ReelSchema = SchemaFactory.createForClass(Reel);
+
+ReelSchema.index({ creatorId: 1 });
 
 // v3: feed cursor gains a `status` equality prefix — non-owner reads always
 // filter to `published`, so this keeps the cursor pattern index-covered

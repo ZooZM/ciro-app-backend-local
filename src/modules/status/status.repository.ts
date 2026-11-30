@@ -86,7 +86,7 @@ export class StatusRepository extends BaseRepository<StatusDocument> {
           'views.userId': { $ne: new Types.ObjectId(userId) },
         },
         { $push: { views: { userId: new Types.ObjectId(userId), viewedAt } } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .exec();
   }
@@ -112,7 +112,7 @@ export class StatusRepository extends BaseRepository<StatusDocument> {
             'reactions.$.createdAt': createdAt,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .exec();
 
@@ -124,7 +124,7 @@ export class StatusRepository extends BaseRepository<StatusDocument> {
         {
           $push: { reactions: { userId: userObjectId, reaction, createdAt } },
         },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .exec();
   }

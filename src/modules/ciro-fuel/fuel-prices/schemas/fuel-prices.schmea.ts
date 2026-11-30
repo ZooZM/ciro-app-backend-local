@@ -27,6 +27,9 @@ export class FuelPrices implements Record<FuelTypes, number> {
 
   @Prop({ type: Number, required: true })
   kerosene: number;
+
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export const FuelPricesSchema = SchemaFactory.createForClass(FuelPrices);

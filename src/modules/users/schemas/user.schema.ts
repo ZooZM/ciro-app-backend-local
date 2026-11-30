@@ -58,7 +58,7 @@ export class User {
   @Prop({ required: true })
   name: string;
 
-  @Prop({ required: true, unique: true, index: true })
+  @Prop({ required: true, unique: true })
   phoneNumber: string;
 
   // Pre-existing gap found while wiring 021-reels-video-feed (v2): every

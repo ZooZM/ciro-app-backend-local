@@ -9,6 +9,8 @@ export type CarLean = Car & { _id: Types.ObjectId };
 
 @Schema({ timestamps: true })
 export class Car {
+  _id: Types.ObjectId;
+
   @Prop({ type: String, required: true, trim: true })
   model: string;
 
@@ -47,7 +49,6 @@ export class Car {
     type: MongooseSchema.Types.ObjectId,
     ref: User.name,
     required: true,
-    index: true,
   })
   owner: Types.ObjectId | User;
 
@@ -75,10 +76,15 @@ export class Car {
   @Prop({ type: Number, required: true })
   tankCapacity: number;
 
-  @Prop({ type: String, required: false, trim: true, index: true })
+  @Prop({ type: String, required: false, trim: true })
   bankCardNumber?: string;
+
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export const CarSchema = SchemaFactory.createForClass(Car);
 
+CarSchema.index({ owner: 1 });
+CarSchema.index({ bankCardNumber: 1 });
 CarSchema.index({ nfcId: 1, isActive: 1 });
