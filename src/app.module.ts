@@ -33,6 +33,7 @@ import { FamilyModule } from './modules/family/family.module';
 import { AllowanceModule } from './modules/allowance/allowance.module';
 import { AllowanceRequestsModule } from './modules/allowance-requests/allowance-requests.module';
 import * as Joi from 'joi';
+import { CiroFuelPaymentModule } from './modules/ciro-fuel/ciro-fuel-payment/ciro-fuel-payment.module';
 
 const DEV_MODULES = devModules();
 
@@ -76,6 +77,25 @@ const DEV_MODULES = devModules();
         REEL_REPORT_AUTOHIDE_THRESHOLD: Joi.number().default(25),
         REEL_REPORT_DAILY_LIMIT: Joi.number().default(20),
         ADMIN_API_KEY: Joi.string().optional().allow(''),
+        EDFAPAY_API_KEY: Joi.string().optional().allow(''),
+        EDFAPAY_API_BASE_URL: Joi.string()
+          .uri()
+          .default('https://app-api.edfapay.com/api/v1'),
+        EDFAPAY_SUCCESS_URL: Joi.when('EDFAPAY_API_KEY', {
+          is: Joi.string().min(1),
+          then: Joi.string().uri().required(),
+          otherwise: Joi.string().uri().optional().allow(''),
+        }),
+        EDFAPAY_FAILURE_URL: Joi.when('EDFAPAY_API_KEY', {
+          is: Joi.string().min(1),
+          then: Joi.string().uri().required(),
+          otherwise: Joi.string().uri().optional().allow(''),
+        }),
+        EDFAPAY_WEBHOOK_SECRET: Joi.when('EDFAPAY_API_KEY', {
+          is: Joi.string().min(1),
+          then: Joi.string().min(1).required(),
+          otherwise: Joi.string().optional().allow(''),
+        }),
 
         // Kids allowance (specs/026-kids-allowance-watch)
         ISSUER_PROVIDER: Joi.string().valid('stub').default('stub'),
@@ -165,6 +185,7 @@ const DEV_MODULES = devModules();
     PaymentVerificationsModule,
     CiroFuelTransactionsModule,
     TransactionsModule,
+    CiroFuelPaymentModule,
 
     // Kids allowance (specs/026-kids-allowance-watch)
     WalletModule,
