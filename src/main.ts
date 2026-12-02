@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import express from 'express';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
@@ -13,7 +14,17 @@ async function bootstrap() {
   // Ensure the uploads directory exists before accepting requests.
   mkdirSync(join(process.cwd(), 'uploads'), { recursive: true });
 
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    rawBody: true,
+  });
+
+  app.use(
+    '/ciro-fuel-payment/webhook',
+    express.text({
+      type: 'text/plain',
+      limit: '32kb',
+    }),
+  );
 
   // Serve /uploads as a static folder so Flutter can fetch media via GET /uploads/<file>.
   app.useStaticAssets(join(process.cwd(), 'uploads'), { prefix: '/uploads' });
