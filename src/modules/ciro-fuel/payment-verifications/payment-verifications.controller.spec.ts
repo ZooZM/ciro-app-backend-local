@@ -4,6 +4,9 @@ import { PaymentVerificationsService } from './payment-verifications.service';
 import { CreatePaymentVerificationDto } from './dto/create-payment-verification.dto';
 import { CreatePumpReadingDto } from './dto/create-pump-reading.dto';
 import { FuelTypes } from '../fuel-prices/enum/fuel-types-enum';
+import { Types } from 'mongoose';
+import { PaymentVerificationStatus } from './enum/payment-verification-status.enum';
+import { PaymentVerificationMapper } from './mapper/payment-verification.mapper';
 
 describe('paymentVerificationsController', () => {
   let controller: paymentVerificationsController;
@@ -14,6 +17,14 @@ describe('paymentVerificationsController', () => {
     uploadPumpReading: jest.Mock;
     uploadDashboardAfter: jest.Mock;
     complete: jest.Mock;
+  };
+  const verification = {
+    _id: new Types.ObjectId('507f1f77bcf86cd799439011'),
+    car: new Types.ObjectId('507f1f77bcf86cd799439012'),
+    driver: new Types.ObjectId('507f1f77bcf86cd799439013'),
+    station: new Types.ObjectId('507f1f77bcf86cd799439014'),
+    status: PaymentVerificationStatus.NFC_SCANNED,
+    rejectionReasons: [],
   };
 
   beforeEach(async () => {
@@ -42,12 +53,25 @@ describe('paymentVerificationsController', () => {
       lat: 40.7484,
     };
     const request = { user: { userId: '507f1f77bcf86cd799439011' } };
-    service.start.mockResolvedValue({ id: 'verification-1' });
+    service.start.mockResolvedValue(verification);
 
-    await expect(controller.start(request, dto)).resolves.toEqual({
-      id: 'verification-1',
-    });
+    await expect(controller.start(request, dto)).resolves.toEqual(
+      PaymentVerificationMapper.toResponseDto(verification),
+    );
     expect(service.start).toHaveBeenCalledWith(request.user.userId, dto);
+  });
+
+  it('maps a verification fetched for the authenticated driver', async () => {
+    const request = { user: { userId: '507f1f77bcf86cd799439013' } };
+    service.get.mockResolvedValue(verification);
+
+    await expect(
+      controller.get(request, verification._id.toString()),
+    ).resolves.toEqual(PaymentVerificationMapper.toResponseDto(verification));
+    expect(service.get).toHaveBeenCalledWith(
+      verification._id.toString(),
+      request.user.userId,
+    );
   });
 
   it('passes pump readings and image to the service', async () => {
@@ -59,13 +83,17 @@ describe('paymentVerificationsController', () => {
       totalAmount: 89.82,
     };
     const file = { filename: 'pump.jpg' } as Express.Multer.File;
-    service.uploadPumpReading.mockResolvedValue({
-      status: 'pump-reading-captured',
-    });
+    const pumpVerification = {
+      ...verification,
+      status: PaymentVerificationStatus.PUMP_READING_CAPTURED,
+    };
+    service.uploadPumpReading.mockResolvedValue(pumpVerification);
 
     await expect(
       controller.uploadPumpReading(request, 'verification-1', dto, file),
-    ).resolves.toEqual({ status: 'pump-reading-captured' });
+    ).resolves.toEqual(
+      PaymentVerificationMapper.toResponseDto(pumpVerification),
+    );
     expect(service.uploadPumpReading).toHaveBeenCalledWith(
       'verification-1',
       request.user.userId,

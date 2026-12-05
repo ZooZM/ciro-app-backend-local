@@ -33,6 +33,12 @@ export class Car {
   @Prop({ type: String, enum: FuelTypes, required: true })
   fuelType: FuelTypes;
 
+  @Prop({ type: Number, required: true, min: 0 })
+  lifeTimeKilometers: number;
+
+  @Prop({ type: Number, required: true })
+  tankCapacity: number;
+
   @Prop({ type: String, required: true, trim: true })
   image: string;
 
@@ -73,11 +79,14 @@ export class Car {
   })
   nfcId?: string;
 
-  @Prop({ type: Number, required: true })
-  tankCapacity: number;
-
-  @Prop({ type: String, required: false, trim: true })
-  bankCardNumber?: string;
+  @Prop({
+    type: String,
+    required: false,
+    trim: true,
+    unique: true,
+    sparse: true,
+  })
+  qrCode?: string;
 
   createdAt: Date;
   updatedAt: Date;
@@ -86,5 +95,4 @@ export class Car {
 export const CarSchema = SchemaFactory.createForClass(Car);
 
 CarSchema.index({ owner: 1 });
-CarSchema.index({ bankCardNumber: 1 });
 CarSchema.index({ nfcId: 1, isActive: 1 });

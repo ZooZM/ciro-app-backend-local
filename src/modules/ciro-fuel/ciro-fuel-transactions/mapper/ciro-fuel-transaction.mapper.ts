@@ -1,41 +1,34 @@
-import { Types } from 'mongoose';
+import { toIdString } from '../../mapper.utils';
+import { CiroFuelTransactionResponseDto } from '../interface/ciro-fuel-transaction-response.dto';
 import { CiroFuelTransaction } from '../schemas/ciro-fuel-transaction.schema';
 
 export class CiroFuelTransactionMapper {
-  static toDto(entity: CiroFuelTransaction) {
+  static toResponseDto(
+    entity: CiroFuelTransaction,
+  ): CiroFuelTransactionResponseDto {
     return {
-      id: entity._id.toString(),
+      id: entity._id,
       amountPaid: entity.amountPaid,
       amountRefueled: entity.amountRefueled,
-      station:
-        entity.station instanceof Types.ObjectId
-          ? entity.station.toString()
-          : entity.station,
-      car:
-        entity.car instanceof Types.ObjectId
-          ? entity.car.toString()
-          : entity.car,
-      driver:
-        entity.driver instanceof Types.ObjectId
-          ? entity.driver.toString()
-          : entity.driver,
-      owner:
-        entity.owner instanceof Types.ObjectId
-          ? entity.owner.toString()
-          : entity.owner,
-      paymentVerification:
-        entity.paymentVerification instanceof Types.ObjectId
-          ? entity.paymentVerification.toString()
-          : entity.paymentVerification,
+      stationId: toIdString(entity.station),
+      carId: toIdString(entity.car),
+      driverId: toIdString(entity.driver),
+      ownerId: toIdString(entity.owner),
+      paymentVerificationId: toIdString(entity.paymentVerification),
       fuelType: entity.fuelType,
       status: entity.status,
       paymentProcessingStartedAt: entity.paymentProcessingStartedAt,
+      paymentAttempt: entity.paymentAttempt,
       transferSucceededAt: entity.transferSucceededAt,
       transferProviderReference: entity.transferProviderReference,
+      createdAt: entity.createdAt,
+      updatedAt: entity.updatedAt,
     };
   }
 
-  static toDtosList(list: CiroFuelTransaction[]) {
-    return list.map((entity) => this.toDto(entity));
+  static toResponseDtos(
+    entities: CiroFuelTransaction[],
+  ): CiroFuelTransactionResponseDto[] {
+    return entities.map((entity) => this.toResponseDto(entity));
   }
 }

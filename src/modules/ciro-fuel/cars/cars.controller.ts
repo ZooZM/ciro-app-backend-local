@@ -5,13 +5,13 @@ import {
   Body,
   Param,
   Delete,
-  Query,
   Put,
 } from '@nestjs/common';
 import { CarsService } from './cars.service';
 import { CreateCarDto } from './dto/create-car.dto';
 import { UpdateCarDto } from './dto/update-car.dto';
 import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
+import { CarMapper } from './mapper/car.mapper';
 
 @Controller('cars')
 export class CarsController {
@@ -19,27 +19,39 @@ export class CarsController {
 
   @Post()
   async create(@Body() createCarDto: CreateCarDto) {
-    return await this.carsService.create(createCarDto);
+    const car = await this.carsService.create(createCarDto);
+    return CarMapper.toResponseDto(car);
+  }
+
+  // qrCode is nfcId in database
+  @Get(':qrCode')
+  async findCarByQrCode(@Param('qrCode') qrCode: string) {
+    const car = await this.carsService.findActiveByNfcId(qrCode);
+    return CarMapper.toCarSummaryResponseDto(car);
   }
 
   @Get('owner/:id')
   async findAllByOwnerId(@Param('id') id: string) {
-    return await this.carsService.findAllByOwnerId(id);
+    const cars = await this.carsService.findAllByOwnerId(id);
+    return cars.map(CarMapper.toResponseDto);
   }
 
   @Get(':id')
   async findById(@Param('id') id: string) {
-    return await this.carsService.findById(id);
+    const car = await this.carsService.findById(id);
+    return CarMapper.toResponseDto(car);
   }
 
   @Put(':id')
   async update(@Param('id') id: string, @Body() updateCarDto: UpdateCarDto) {
-    return await this.carsService.update(id, updateCarDto);
+    const car = await this.carsService.update(id, updateCarDto);
+    return CarMapper.toResponseDto(car);
   }
 
   @Delete(':id')
   async remove(@Param('id') id: string) {
-    return await this.carsService.remove(id);
+    const car = await this.carsService.remove(id);
+    return CarMapper.toResponseDto(car);
   }
 
   // ----------------admin----------------
@@ -49,6 +61,7 @@ export class CarsController {
     @Param('id') id: string,
     @Body() adminUpdateCarDto: AdminUpdateCarDto,
   ) {
-    return await this.carsService.adminUpdate(id, adminUpdateCarDto);
+    const car = await this.carsService.adminUpdate(id, adminUpdateCarDto);
+    return CarMapper.toResponseDto(car);
   }
 }

@@ -12,6 +12,7 @@ import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
 import { VehicleCategory } from './enum/vehicle-category.enum';
 import { Car } from './schemas/car.schema';
 import { FuelTypes } from '../fuel-prices/enum/fuel-types-enum';
+import { CarMapper } from './mapper/car.mapper';
 
 describe('CarsController', () => {
   let controller: CarsController;
@@ -25,17 +26,24 @@ describe('CarsController', () => {
   };
 
   const ownerId = '507f1f77bcf86cd799439011';
+  const carId = new Types.ObjectId('507f1f77bcf86cd799439012');
+  const now = new Date('2026-01-01T00:00:00.000Z');
   const car: Car = {
+    _id: carId,
     model: 'Camry',
     brand: 'Toyota',
     licensePlate: 'ABC1234',
     vehicleCategory: VehicleCategory.SEDAN,
     fuelType: FuelTypes.GASOLINE_91,
+    lifeTimeKilometers: 12000,
+    tankCapacity: 60,
     image: 'https://example.com/car.jpg',
     isActive: true,
     owner: new Types.ObjectId(ownerId),
+    drivers: [],
     isGpsEnabled: false,
-    tankCapacity: 60,
+    createdAt: now,
+    updatedAt: now,
   };
   const createCarDto: CreateCarDto = {
     model: car.model,
@@ -43,6 +51,7 @@ describe('CarsController', () => {
     licensePlate: car.licensePlate,
     vehicleCategory: car.vehicleCategory,
     fuelType: car.fuelType,
+    lifeTimeKilometers: car.lifeTimeKilometers,
     image: car.image,
     isActive: true,
     owner: ownerId,
@@ -70,14 +79,18 @@ describe('CarsController', () => {
   it('creates a car', async () => {
     carsService.create.mockResolvedValue(car);
 
-    await expect(controller.create(createCarDto)).resolves.toBe(car);
+    await expect(controller.create(createCarDto)).resolves.toEqual(
+      CarMapper.toResponseDto(car),
+    );
     expect(carsService.create).toHaveBeenCalledWith(createCarDto);
   });
 
   it('lists cars by owner', async () => {
     carsService.findAllByOwnerId.mockResolvedValue([car]);
 
-    await expect(controller.findAllByOwnerId(ownerId)).resolves.toEqual([car]);
+    await expect(controller.findAllByOwnerId(ownerId)).resolves.toEqual([
+      CarMapper.toResponseDto(car),
+    ]);
     expect(carsService.findAllByOwnerId).toHaveBeenCalledWith(ownerId);
   });
 
@@ -85,7 +98,9 @@ describe('CarsController', () => {
     const id = 'car-id';
     carsService.findById.mockResolvedValue(car);
 
-    await expect(controller.findById(id)).resolves.toBe(car);
+    await expect(controller.findById(id)).resolves.toEqual(
+      CarMapper.toResponseDto(car),
+    );
     expect(carsService.findById).toHaveBeenCalledWith(id);
   });
 
@@ -94,7 +109,9 @@ describe('CarsController', () => {
     const updateCarDto: UpdateCarDto = { model: 'Corolla' };
     carsService.update.mockResolvedValue(car);
 
-    await expect(controller.update(id, updateCarDto)).resolves.toBe(car);
+    await expect(controller.update(id, updateCarDto)).resolves.toEqual(
+      CarMapper.toResponseDto(car),
+    );
     expect(carsService.update).toHaveBeenCalledWith(id, updateCarDto);
   });
 
@@ -102,7 +119,9 @@ describe('CarsController', () => {
     const id = 'car-id';
     carsService.remove.mockResolvedValue(car);
 
-    await expect(controller.remove(id)).resolves.toBe(car);
+    await expect(controller.remove(id)).resolves.toEqual(
+      CarMapper.toResponseDto(car),
+    );
     expect(carsService.remove).toHaveBeenCalledWith(id);
   });
 
@@ -111,9 +130,9 @@ describe('CarsController', () => {
     const adminUpdateCarDto: AdminUpdateCarDto = { isGpsEnabled: true };
     carsService.adminUpdate.mockResolvedValue(car);
 
-    await expect(controller.adminUpdate(id, adminUpdateCarDto)).resolves.toBe(
-      car,
-    );
+    await expect(
+      controller.adminUpdate(id, adminUpdateCarDto),
+    ).resolves.toEqual(CarMapper.toResponseDto(car));
     expect(carsService.adminUpdate).toHaveBeenCalledWith(id, adminUpdateCarDto);
   });
 });

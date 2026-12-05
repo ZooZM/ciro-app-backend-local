@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   Matches,
+  Min,
 } from 'class-validator';
 import { VehicleCategory } from '../enum/vehicle-category.enum';
 import { FuelTypes } from '../../fuel-prices/enum/fuel-types-enum';
@@ -45,6 +46,10 @@ export class CreateCarDto {
 
   @IsEnum(FuelTypes)
   fuelType: FuelTypes;
+
+  @IsNumber()
+  @Min(0)
+  lifeTimeKilometers: number;
 
   @IsString()
   @IsNotEmpty()

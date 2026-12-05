@@ -16,9 +16,4 @@ export class AdminUpdateCarDto extends PartialType(UpdateCarDto) {
   @IsNotEmpty()
   @IsOptional()
   nfcId?: string;
-
-  @IsString()
-  @IsNotEmpty()
-  @IsOptional()
-  bankCardNumber?: string;
 }

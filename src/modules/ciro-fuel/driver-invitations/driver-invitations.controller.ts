@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { DriverInvitationsService } from './driver-invitations.service';
 import { CreateDriverInvitationDto } from './dto/create-driver-invitation.dto';
+import { DriverInvitationMapper } from './mapper/driver-invitation.mapper';
 
 @Controller('driver-invitations')
 export class DriverInvitationsController {
@@ -17,18 +18,25 @@ export class DriverInvitationsController {
   ) {}
 
   @Post()
-  create(@Body() createDriverInvitationDto: CreateDriverInvitationDto) {
-    return this.driverInvitationsService.create(createDriverInvitationDto);
+  async create(@Body() createDriverInvitationDto: CreateDriverInvitationDto) {
+    const invitation = await this.driverInvitationsService.create(
+      createDriverInvitationDto,
+    );
+    return DriverInvitationMapper.toResponseDto(invitation);
   }
 
   @Get()
-  findAll() {
-    return this.driverInvitationsService.findAll();
+  async findAll() {
+    const invitations = await this.driverInvitationsService.findAll();
+    return invitations.map((invitation) =>
+      DriverInvitationMapper.toResponseDto(invitation),
+    );
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.driverInvitationsService.findOne(id);
+  async findOne(@Param('id') id: string) {
+    const invitation = await this.driverInvitationsService.findOne(id);
+    return DriverInvitationMapper.toResponseDto(invitation);
   }
 
   @Put(':id/accept')
@@ -42,7 +50,8 @@ export class DriverInvitationsController {
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.driverInvitationsService.remove(id);
+  async remove(@Param('id') id: string) {
+    const invitation = await this.driverInvitationsService.remove(id);
+    return invitation ? DriverInvitationMapper.toResponseDto(invitation) : null;
   }
 }

@@ -736,7 +736,9 @@ export class ChatGateway
       if (targetSocket) {
         targetSocket.emit('callEnded', { reason: 'caller_canceled' });
       }
-      this.logger.log(`[Call] User ${userId} canceled call to ${pendingTarget}`);
+      this.logger.log(
+        `[Call] User ${userId} canceled call to ${pendingTarget}`,
+      );
     }
   }
 

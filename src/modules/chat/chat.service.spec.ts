@@ -94,6 +94,7 @@ describe('ChatService', () => {
         service.saveMessage(mockRoom.participants[0].toHexString(), {
           chatRoomId: mockRoom._id.toHexString(),
           content: 'Hi',
+          clientMessageId: 'client-msg-1',
         }),
       ).rejects.toThrow(NotFoundException);
     });
@@ -105,6 +106,7 @@ describe('ChatService', () => {
         {
           chatRoomId: mockRoom._id.toHexString(),
           content: 'Hi',
+          clientMessageId: 'client-msg-2',
         },
       );
       expect(result).toBeDefined();

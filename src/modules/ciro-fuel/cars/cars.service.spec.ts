@@ -24,17 +24,22 @@ describe('CarsService', () => {
   let usersService: { exists: jest.Mock };
 
   const ownerId = '507f1f77bcf86cd799439011';
+  const now = new Date('2026-01-01T00:00:00.000Z');
   const car: Car = {
+    _id: new Types.ObjectId('507f1f77bcf86cd799439012'),
     model: 'Camry',
     brand: 'Toyota',
     licensePlate: 'ABC1234',
     vehicleCategory: VehicleCategory.SEDAN,
     fuelType: FuelTypes.GASOLINE_91,
+    lifeTimeKilometers: 12000,
     image: 'https://example.com/car.jpg',
     isActive: true,
     owner: new Types.ObjectId(ownerId),
     isGpsEnabled: false,
     tankCapacity: 60,
+    createdAt: now,
+    updatedAt: now,
   };
   const createCarDto: CreateCarDto = {
     model: car.model,
@@ -42,6 +47,7 @@ describe('CarsService', () => {
     licensePlate: car.licensePlate,
     vehicleCategory: car.vehicleCategory,
     fuelType: car.fuelType,
+    lifeTimeKilometers: car.lifeTimeKilometers,
     image: car.image,
     isActive: true,
     owner: ownerId,

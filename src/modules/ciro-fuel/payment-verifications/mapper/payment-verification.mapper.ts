@@ -1,22 +1,16 @@
-import { Types } from 'mongoose';
+import { toIdString } from '../../mapper.utils';
+import { PaymentVerificationResponseDto } from '../interface/payment-verification-response.dto';
 import { PaymentVerification } from '../schemas/payment-verification.schema';
 
 export class PaymentVerificationMapper {
-  static toDto(entity: PaymentVerification) {
+  static toResponseDto(
+    entity: PaymentVerification,
+  ): PaymentVerificationResponseDto {
     return {
       id: entity._id.toString(),
-      car:
-        entity.car instanceof Types.ObjectId
-          ? entity.car.toString()
-          : entity.car,
-      driver:
-        entity.driver instanceof Types.ObjectId
-          ? entity.driver.toString()
-          : entity.driver,
-      station:
-        entity.station instanceof Types.ObjectId
-          ? entity.station.toString()
-          : entity.station,
+      carId: toIdString(entity.car),
+      driverId: toIdString(entity.driver),
+      stationId: toIdString(entity.station),
       status: entity.status,
       carDashboardImageBefore: entity.carDashboardImageBefore,
       carDashboardImageAfter: entity.carDashboardImageAfter,
@@ -27,6 +21,7 @@ export class PaymentVerificationMapper {
       totalAmount: entity.totalAmount,
       authoritativeUnitPrice: entity.authoritativeUnitPrice,
       calculatedTotalAmount: entity.calculatedTotalAmount,
+      currentTankLevelLiters: entity.currentTankLevelLiters,
       rejectionReasons: entity.rejectionReasons,
       carFuelTypeSnapshot: entity.carFuelTypeSnapshot,
       carTankCapacitySnapshot: entity.carTankCapacitySnapshot,
@@ -36,9 +31,5 @@ export class PaymentVerificationMapper {
       createdAt: entity.createdAt,
       updatedAt: entity.updatedAt,
     };
-  }
-
-  static toDtosList(list: PaymentVerification[]) {
-    return list.map((entity) => this.toDto(entity));
   }
 }

@@ -63,6 +63,9 @@ export class PaymentVerification {
   @Prop({ type: Number, min: 0 })
   calculatedTotalAmount?: number;
 
+  @Prop({ type: Number, required: false, min: 0 })
+  currentTankLevelLiters?: number;
+
   @Prop({
     type: [String],
     enum: Object.values(PaymentVerificationRejectionReason),
@@ -72,6 +75,7 @@ export class PaymentVerification {
 
   // Audit snapshots written at completion, so later car/station edits
   // don't change how a past decision looks.
+
   @Prop({ type: String, enum: FuelTypes })
   carFuelTypeSnapshot?: FuelTypes;
 

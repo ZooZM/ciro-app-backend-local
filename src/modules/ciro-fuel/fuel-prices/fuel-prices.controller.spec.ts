@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { FuelPricesController } from './fuel-prices.controller';
 import { FuelPricesService } from './fuel-prices.service';
 import { UpdateFuelPricesDto } from './dto/update-fuel-prices.dto';
+import { FuelPricesMapper } from './mapper/fuel-prices.mapper';
 
 describe('FuelPricesController', () => {
   let controller: FuelPricesController;
@@ -11,11 +12,14 @@ describe('FuelPricesController', () => {
   };
 
   const fuelPrices = {
+    _id: 'fuel_prices',
     gasoline_91: 1.1,
     gasoline_95: 1.2,
     gasoline_98: 1.3,
     diesel: 1.4,
     kerosene: 1.5,
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-01-01T00:00:00.000Z'),
   };
 
   const updateData: UpdateFuelPricesDto = {
@@ -44,7 +48,9 @@ describe('FuelPricesController', () => {
     it('returns fuel prices from the service', async () => {
       fuelPricesService.getCurrent.mockResolvedValue(fuelPrices);
 
-      await expect(controller.getFuelPrices()).resolves.toBe(fuelPrices);
+      await expect(controller.getFuelPrices()).resolves.toEqual(
+        FuelPricesMapper.toResponseDto(fuelPrices),
+      );
       expect(fuelPricesService.getCurrent).toHaveBeenCalledTimes(1);
     });
   });
@@ -53,8 +59,8 @@ describe('FuelPricesController', () => {
     it('forwards update data and returns the service result', async () => {
       fuelPricesService.update.mockResolvedValue(fuelPrices);
 
-      await expect(controller.updateFuelPrices(updateData)).resolves.toBe(
-        fuelPrices,
+      await expect(controller.updateFuelPrices(updateData)).resolves.toEqual(
+        FuelPricesMapper.toResponseDto(fuelPrices),
       );
       expect(fuelPricesService.update).toHaveBeenCalledWith(updateData);
     });

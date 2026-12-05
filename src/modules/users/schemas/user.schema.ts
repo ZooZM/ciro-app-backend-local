@@ -55,6 +55,8 @@ export class Location {
 
 @Schema({ timestamps: true })
 export class User {
+  _id: Types.ObjectId;
+
   @Prop({ required: true })
   name: string;
 

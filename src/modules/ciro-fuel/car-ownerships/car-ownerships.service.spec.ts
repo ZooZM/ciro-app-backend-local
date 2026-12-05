@@ -24,10 +24,14 @@ describe('CarOwnershipsService', () => {
     car: '507f191e810c19729de860ea',
     category: 'personal',
   };
+  const now = new Date('2026-01-01T00:00:00.000Z');
   const ownership: CarOwnership = {
+    _id: new Types.ObjectId('507f1f77bcf86cd799439013'),
     owner: new Types.ObjectId(ownerId),
     car: new Types.ObjectId(createDto.car),
     category: createDto.category,
+    createdAt: now,
+    updatedAt: now,
   };
 
   beforeEach(async () => {
@@ -92,7 +96,10 @@ describe('CarOwnershipsService', () => {
       carOwnershipsRepository.update.mockResolvedValue(ownership);
 
       await expect(service.update(id, updateDto)).resolves.toBe(ownership);
-      expect(carOwnershipsRepository.update).toHaveBeenCalledWith(id, updateDto);
+      expect(carOwnershipsRepository.update).toHaveBeenCalledWith(
+        id,
+        updateDto,
+      );
     });
 
     it('rejects when the ownership does not exist', async () => {
