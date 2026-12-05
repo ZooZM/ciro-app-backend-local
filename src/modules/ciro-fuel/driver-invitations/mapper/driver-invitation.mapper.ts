@@ -1,24 +1,35 @@
-import { Types } from 'mongoose';
-import { Car } from '../../cars/schemas/car.schema';
+import { toIdString } from '../../mapper.utils';
+import {
+  DriverInvitationResponseDto,
+  PopulatedDriverInvitationResponseDto,
+} from '../interface/driver-invitation-response.dto';
 import { DriverInvitation } from '../schemas/driver-invitation.schema';
+import { CarMapper } from '../../cars/mapper/car.mapper';
 
 export class DriverInvitationMapper {
-  static toDto(entity: DriverInvitation) {
+  static toResponseDto(entity: DriverInvitation): DriverInvitationResponseDto {
     return {
       id: entity._id.toString(),
-      owner: entity.owner.toString(),
-      driver: entity.driver.toString(),
-      car:
-        entity.car instanceof Types.ObjectId
-          ? entity.car.toString()
-          : (entity.car as Partial<Car>),
+      ownerId: toIdString(entity.owner),
+      driverId: toIdString(entity.driver),
+      carId: toIdString(entity.car),
       status: entity.status,
       createdAt: entity.createdAt,
       updatedAt: entity.updatedAt,
     };
   }
 
-  static toDtosList(list: DriverInvitation[]) {
-    return list.map((entity) => this.toDto(entity));
+  static toPopulatedResponseDto(
+    entity: DriverInvitation,
+  ): PopulatedDriverInvitationResponseDto {
+    return {
+      id: entity._id.toString(),
+      ownerId: toIdString(entity.owner),
+      driverId: toIdString(entity.driver),
+      status: entity.status,
+      createdAt: entity.createdAt,
+      updatedAt: entity.updatedAt,
+      car: CarMapper.toCarSummaryResponseDto(entity.car),
+    };
   }
 }

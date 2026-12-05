@@ -1,5 +1,0 @@
-export declare class MarkReadDto {
-    chatRoomId: string;
-    clientMessageId?: string;
-    clientMessageIds?: string[];
-}

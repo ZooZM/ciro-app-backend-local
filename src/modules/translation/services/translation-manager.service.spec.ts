@@ -260,7 +260,11 @@ describe('TranslationManagerService', () => {
     await service.subscribe('room1', 'speakerA', 'listener1', 'es');
     const callbacks = pipelineCallbacks();
 
-    const eventHandler = { onTranslationUnavailable: jest.fn() };
+    const eventHandler = {
+      onTranslationUnavailable: jest.fn(),
+      onCreditsLow: jest.fn(),
+      onCreditsExhausted: jest.fn(),
+    };
     service.setEventHandler(eventHandler);
 
     callbacks.onError('service_outage');

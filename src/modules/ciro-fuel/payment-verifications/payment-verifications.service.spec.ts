@@ -10,6 +10,7 @@ import { Types } from 'mongoose';
 import { FuelTypes } from '../fuel-prices/enum/fuel-types-enum';
 import { CreatePaymentVerificationDto } from './dto/create-payment-verification.dto';
 import { CreatePumpReadingDto } from './dto/create-pump-reading.dto';
+import { CreateDashboardAfterDto } from './dto/create-dashboard-after.dto';
 import { PaymentVerificationRejectionReason } from './enum/payment-verification-rejection-reason.enum';
 import { PaymentVerificationStatus } from './enum/payment-verification-status.enum';
 import { PaymentVerificationsRepository } from './payment-verifications.repository';
@@ -216,6 +217,20 @@ describe('PaymentVerificationsService', () => {
   it('requires an image for each evidence upload', async () => {
     await expect(
       service.uploadDashboardBefore(verificationId, driverId),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(repository.updateForDriverAtStatus).not.toHaveBeenCalled();
+  });
+
+  it('rejects a tank level above the car tank capacity', async () => {
+    repository.findByIdForDriver.mockResolvedValue(
+      verification(PaymentVerificationStatus.PUMP_READING_CAPTURED),
+    );
+    const dto: CreateDashboardAfterDto = {
+      currentTankLevelLiters: 61,
+    };
+
+    await expect(
+      service.uploadDashboardAfter(verificationId, driverId, dto, file),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(repository.updateForDriverAtStatus).not.toHaveBeenCalled();
   });

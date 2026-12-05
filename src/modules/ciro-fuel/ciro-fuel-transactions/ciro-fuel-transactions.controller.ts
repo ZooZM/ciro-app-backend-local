@@ -1,5 +1,6 @@
 import { Controller, Get, Param } from '@nestjs/common';
 import { CiroFuelTransactionsService } from './ciro-fuel-transactions.service';
+import { CiroFuelTransactionMapper } from './mapper/ciro-fuel-transaction.mapper';
 
 @Controller('ciro-fuel-transactions')
 export class CiroFuelTransactionsController {
@@ -8,12 +9,15 @@ export class CiroFuelTransactionsController {
   ) {}
 
   @Get('owner/:id')
-  findAllByOwnerId(@Param('id') id: string) {
-    return this.ciroFuelTransactionsService.findAllByOwnerId(id);
+  async findAllByOwnerId(@Param('id') id: string) {
+    const transactions =
+      await this.ciroFuelTransactionsService.findAllByOwnerId(id);
+    return CiroFuelTransactionMapper.toResponseDtos(transactions);
   }
 
   @Get(':id')
-  findById(@Param('id') id: string) {
-    return this.ciroFuelTransactionsService.findById(id);
+  async findById(@Param('id') id: string) {
+    const transaction = await this.ciroFuelTransactionsService.findById(id);
+    return CiroFuelTransactionMapper.toResponseDto(transaction);
   }
 }

@@ -22,6 +22,7 @@ import type { Response } from 'express';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { CreatePaymentVerificationDto } from './dto/create-payment-verification.dto';
 import { CreatePumpReadingDto } from './dto/create-pump-reading.dto';
+import { CreateDashboardAfterDto } from './dto/create-dashboard-after.dto';
 import { PaymentVerificationStatus } from './enum/payment-verification-status.enum';
 import {
   PaymentVerificationStageGuard,
@@ -33,6 +34,7 @@ import {
   PAYMENT_VERIFICATION_UPLOAD_DIR,
 } from './consts/payment-verification.constants';
 import { PaymentVerificationsService } from './payment-verifications.service';
+import { PaymentVerificationMapper } from './mapper/payment-verification.mapper';
 
 const PAYMENT_VERIFICATION_IMAGE_INTERCEPTOR = FileInterceptor('file', {
   storage: diskStorage({
@@ -70,16 +72,22 @@ export class paymentVerificationsController {
   ) {}
 
   @Post()
-  start(
+  async start(
     @Request() req: AuthenticatedRequest,
     @Body() dto: CreatePaymentVerificationDto,
   ) {
-    return this.paymentVerificationsService.start(req.user.userId, dto);
+    return this.paymentVerificationsService
+      .start(req.user.userId, dto)
+      .then(PaymentVerificationMapper.toResponseDto);
   }
 
   @Get(':id')
-  get(@Request() req: AuthenticatedRequest, @Param('id') id: string) {
-    return this.paymentVerificationsService.get(id, req.user.userId);
+  async get(@Request() req: AuthenticatedRequest, @Param('id') id: string) {
+    const verification = await this.paymentVerificationsService.get(
+      id,
+      req.user.userId,
+    );
+    return PaymentVerificationMapper.toResponseDto(verification);
   }
 
   @Get(':id/images/:type')
@@ -115,16 +123,14 @@ export class paymentVerificationsController {
     UploadCleanupInterceptor,
     PAYMENT_VERIFICATION_IMAGE_INTERCEPTOR,
   )
-  uploadDashboardBefore(
+  async uploadDashboardBefore(
     @Request() req: AuthenticatedRequest,
     @Param('id') id: string,
     @UploadedFile() file?: Express.Multer.File,
   ) {
-    return this.paymentVerificationsService.uploadDashboardBefore(
-      id,
-      req.user.userId,
-      file,
-    );
+    return this.paymentVerificationsService
+      .uploadDashboardBefore(id, req.user.userId, file)
+      .then(PaymentVerificationMapper.toResponseDto);
   }
 
   @Post(':id/pump-reading')
@@ -135,18 +141,15 @@ export class paymentVerificationsController {
     UploadCleanupInterceptor,
     PAYMENT_VERIFICATION_IMAGE_INTERCEPTOR,
   )
-  uploadPumpReading(
+  async uploadPumpReading(
     @Request() req: AuthenticatedRequest,
     @Param('id') id: string,
     @Body() dto: CreatePumpReadingDto,
     @UploadedFile() file?: Express.Multer.File,
   ) {
-    return this.paymentVerificationsService.uploadPumpReading(
-      id,
-      req.user.userId,
-      dto,
-      file,
-    );
+    return this.paymentVerificationsService
+      .uploadPumpReading(id, req.user.userId, dto, file)
+      .then(PaymentVerificationMapper.toResponseDto);
   }
 
   @Post(':id/dashboard-after')
@@ -157,21 +160,25 @@ export class paymentVerificationsController {
     UploadCleanupInterceptor,
     PAYMENT_VERIFICATION_IMAGE_INTERCEPTOR,
   )
-  uploadDashboardAfter(
+  async uploadDashboardAfter(
     @Request() req: AuthenticatedRequest,
     @Param('id') id: string,
+    @Body() dto: CreateDashboardAfterDto,
     @UploadedFile() file?: Express.Multer.File,
   ) {
-    return this.paymentVerificationsService.uploadDashboardAfter(
-      id,
-      req.user.userId,
-      file,
-    );
+    return this.paymentVerificationsService
+      .uploadDashboardAfter(id, req.user.userId, dto, file)
+      .then(PaymentVerificationMapper.toResponseDto);
   }
 
   @Post(':id/complete')
   @HttpCode(HttpStatus.OK)
-  complete(@Request() req: AuthenticatedRequest, @Param('id') id: string) {
-    return this.paymentVerificationsService.complete(id, req.user.userId);
+  async complete(
+    @Request() req: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.paymentVerificationsService
+      .complete(id, req.user.userId)
+      .then(PaymentVerificationMapper.toResponseDto);
   }
 }

@@ -1,0 +1,119 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { Types } from 'mongoose';
+import { CreateOwnerDriversDto } from './dto/create-owner-drivers.dto';
+import { OwnerDriversMapper } from './mapper/owner-drivers.mapper';
+import { OwnerDriversController } from './owner-drivers.controller';
+import { OwnerDriversService } from './owner-drivers.service';
+import { OwnerDrivers } from './schemas/owner-drivers.schema';
+
+describe('OwnerDriversController', () => {
+  let controller: OwnerDriversController;
+  let ownerDriversService: {
+    create: jest.Mock;
+    findAll: jest.Mock;
+    findOne: jest.Mock;
+    findByOwnerId: jest.Mock;
+    addDriver: jest.Mock;
+    removeDriver: jest.Mock;
+    remove: jest.Mock;
+  };
+
+  const id = '507f1f77bcf86cd799439099';
+  const ownerId = '507f1f77bcf86cd799439011';
+  const driverId = '507f191e810c19729de860ea';
+  const now = new Date('2026-01-01T00:00:00.000Z');
+  const ownerDrivers: OwnerDrivers = {
+    _id: new Types.ObjectId(id),
+    owner: new Types.ObjectId(ownerId),
+    drivers: [new Types.ObjectId(driverId)],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const expectedResponse = {
+    id,
+    ownerId,
+    driverIds: [driverId],
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  beforeEach(async () => {
+    ownerDriversService = {
+      create: jest.fn().mockResolvedValue(ownerDrivers),
+      findAll: jest.fn().mockResolvedValue([ownerDrivers]),
+      findOne: jest.fn().mockResolvedValue(ownerDrivers),
+      findByOwnerId: jest.fn().mockResolvedValue(ownerDrivers),
+      addDriver: jest.fn().mockResolvedValue(ownerDrivers),
+      removeDriver: jest.fn().mockResolvedValue(ownerDrivers),
+      remove: jest.fn().mockResolvedValue(ownerDrivers),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      controllers: [OwnerDriversController],
+      providers: [
+        { provide: OwnerDriversService, useValue: ownerDriversService },
+      ],
+    }).compile();
+
+    controller = module.get<OwnerDriversController>(OwnerDriversController);
+  });
+
+  it('maps an entity to the response shape', () => {
+    expect(OwnerDriversMapper.toResponseDto(ownerDrivers)).toEqual(
+      expectedResponse,
+    );
+  });
+
+  it('creates a list', async () => {
+    const createDto: CreateOwnerDriversDto = {
+      owner: ownerId,
+      drivers: [driverId],
+    };
+
+    await expect(controller.create(createDto)).resolves.toEqual(
+      expectedResponse,
+    );
+    expect(ownerDriversService.create).toHaveBeenCalledWith(createDto);
+  });
+
+  it('lists all', async () => {
+    await expect(controller.findAll()).resolves.toEqual([expectedResponse]);
+  });
+
+  it('gets by owner id', async () => {
+    await expect(controller.findByOwnerId(ownerId)).resolves.toEqual(
+      expectedResponse,
+    );
+    expect(ownerDriversService.findByOwnerId).toHaveBeenCalledWith(ownerId);
+  });
+
+  it('gets by id', async () => {
+    await expect(controller.findOne(id)).resolves.toEqual(expectedResponse);
+    expect(ownerDriversService.findOne).toHaveBeenCalledWith(id);
+  });
+
+  it('adds a driver', async () => {
+    await expect(
+      controller.addDriver(ownerId, { driver: driverId }),
+    ).resolves.toEqual(expectedResponse);
+    expect(ownerDriversService.addDriver).toHaveBeenCalledWith(
+      ownerId,
+      driverId,
+    );
+  });
+
+  it('removes a driver', async () => {
+    await expect(controller.removeDriver(ownerId, driverId)).resolves.toEqual(
+      expectedResponse,
+    );
+    expect(ownerDriversService.removeDriver).toHaveBeenCalledWith(
+      ownerId,
+      driverId,
+    );
+  });
+
+  it('removes a list', async () => {
+    await expect(controller.remove(id)).resolves.toEqual(expectedResponse);
+    expect(ownerDriversService.remove).toHaveBeenCalledWith(id);
+  });
+});

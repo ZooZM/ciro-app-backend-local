@@ -18,6 +18,8 @@ describe('FuelPricesService', () => {
     gasoline_98: 1.3,
     diesel: 1.4,
     kerosene: 1.5,
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-01-01T00:00:00.000Z'),
   };
 
   const updateData: UpdateFuelPricesDto = {

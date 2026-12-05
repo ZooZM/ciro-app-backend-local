@@ -1,5 +1,4 @@
-import { IsEnum, IsMongoId, IsNotEmpty, IsOptional } from 'class-validator';
-import { DriverInvitationStatus } from '../enum/driver-invitation-status.enum';
+import { IsMongoId, IsNotEmpty } from 'class-validator';
 
 export class CreateDriverInvitationDto {
   @IsMongoId()

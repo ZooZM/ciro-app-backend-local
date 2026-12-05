@@ -55,7 +55,12 @@ describe('CiroFuelPaymentWalletService', () => {
 
   it('moves funds into the clearing account with an attempt-specific purchase', async () => {
     await expect(
-      service.reservePayment('507f1f77bcf86cd799439011', transactionId, amountHalalas, 1),
+      service.reservePayment(
+        '507f1f77bcf86cd799439011',
+        transactionId,
+        amountHalalas,
+        1,
+      ),
     ).resolves.toEqual({ attempt: 1 });
 
     expect(wallet.transfer).toHaveBeenCalledWith(

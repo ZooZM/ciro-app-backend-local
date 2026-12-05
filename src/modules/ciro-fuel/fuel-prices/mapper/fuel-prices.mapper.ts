@@ -1,9 +1,10 @@
+import { FuelPricesResponseDto } from '../interface/fuel-prices-response.dto';
 import { FuelPrices } from '../schemas/fuel-prices.schmea';
 
 export class FuelPricesMapper {
-  static toDto(entity: FuelPrices) {
+  static toResponseDto(entity: FuelPrices): FuelPricesResponseDto {
     return {
-      id: entity._id.toString(),
+      id: entity._id,
       gasoline_91: entity.gasoline_91,
       gasoline_95: entity.gasoline_95,
       gasoline_98: entity.gasoline_98,
@@ -12,9 +13,5 @@ export class FuelPricesMapper {
       createdAt: entity.createdAt,
       updatedAt: entity.updatedAt,
     };
-  }
-
-  static toDtosList(list: FuelPrices[]) {
-    return list.map((entity) => this.toDto(entity));
   }
 }

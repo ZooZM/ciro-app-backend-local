@@ -5,6 +5,7 @@ import { CarOwnershipsService } from './car-ownerships.service';
 import { CreateCarOwnershipDto } from './dto/create-car-ownership.dto';
 import { UpdateCarOwnershipDto } from './dto/update-car-ownership.dto';
 import { CarOwnership } from './schema/car-ownership.schema';
+import { CarOwnershipMapper } from './mapper/car-ownership.mapper';
 
 describe('CarOwnershipsController', () => {
   let controller: CarOwnershipsController;
@@ -16,10 +17,15 @@ describe('CarOwnershipsController', () => {
   };
 
   const ownerId = '507f1f77bcf86cd799439011';
+  const ownershipId = new Types.ObjectId('507f1f77bcf86cd799439013');
+  const now = new Date('2026-01-01T00:00:00.000Z');
   const ownership: CarOwnership = {
+    _id: ownershipId,
     owner: new Types.ObjectId(ownerId),
     car: new Types.ObjectId('507f191e810c19729de860ea'),
     category: 'personal',
+    createdAt: now,
+    updatedAt: now,
   };
   const createDto: CreateCarOwnershipDto = {
     owner: ownerId,
@@ -48,7 +54,9 @@ describe('CarOwnershipsController', () => {
   it('creates an ownership', async () => {
     carOwnershipsService.create.mockResolvedValue(ownership);
 
-    await expect(controller.create(createDto)).resolves.toBe(ownership);
+    await expect(controller.create(createDto)).resolves.toEqual(
+      CarOwnershipMapper.toResponseDto(ownership),
+    );
     expect(carOwnershipsService.create).toHaveBeenCalledWith(createDto);
   });
 
@@ -56,7 +64,7 @@ describe('CarOwnershipsController', () => {
     carOwnershipsService.findAllByOwnerId.mockResolvedValue([ownership]);
 
     await expect(controller.findAllByOwnerId(ownerId)).resolves.toEqual([
-      ownership,
+      CarOwnershipMapper.toResponseDto(ownership),
     ]);
     expect(carOwnershipsService.findAllByOwnerId).toHaveBeenCalledWith(ownerId);
   });
@@ -66,7 +74,9 @@ describe('CarOwnershipsController', () => {
     const updateDto: UpdateCarOwnershipDto = { category: 'commercial' };
     carOwnershipsService.update.mockResolvedValue(ownership);
 
-    await expect(controller.update(id, updateDto)).resolves.toBe(ownership);
+    await expect(controller.update(id, updateDto)).resolves.toEqual(
+      CarOwnershipMapper.toResponseDto(ownership),
+    );
     expect(carOwnershipsService.update).toHaveBeenCalledWith(id, updateDto);
   });
 
@@ -74,7 +84,9 @@ describe('CarOwnershipsController', () => {
     const id = 'ownership-id';
     carOwnershipsService.remove.mockResolvedValue(ownership);
 
-    await expect(controller.remove(id)).resolves.toBe(ownership);
+    await expect(controller.remove(id)).resolves.toEqual(
+      CarOwnershipMapper.toResponseDto(ownership),
+    );
     expect(carOwnershipsService.remove).toHaveBeenCalledWith(id);
   });
 });

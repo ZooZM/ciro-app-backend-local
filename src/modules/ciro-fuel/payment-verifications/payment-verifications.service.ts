@@ -31,6 +31,7 @@ import { FuelPricesService } from '../fuel-prices/fuel-prices.service';
 import { StationsService } from '../stations/stations.service';
 import { CiroFuelTransactionsService } from '../ciro-fuel-transactions/ciro-fuel-transactions.service';
 import { CreateCiroFuelTransactionDto } from '../ciro-fuel-transactions/dto/create-ciro-fuel-transaction.dto';
+import { CreateDashboardAfterDto } from './dto/create-dashboard-after.dto';
 
 const IMAGE_FIELDS = {
   'dashboard-before': 'carDashboardImageBefore',
@@ -210,8 +211,21 @@ export class PaymentVerificationsService {
   async uploadDashboardAfter(
     id: string,
     driverId: string,
+    dto: CreateDashboardAfterDto,
     file?: Express.Multer.File,
   ): Promise<PaymentVerificationDocument> {
+    const verification = await this.get(id, driverId);
+    const car = await this.carsService.findById(referencedId(verification.car));
+    if (!car) throw new NotFoundException('Car not found');
+    if (!(car.tankCapacity > 0)) {
+      throw new ConflictException('Car tank capacity is not configured');
+    }
+    if (dto.currentTankLevelLiters > car.tankCapacity) {
+      throw new BadRequestException(
+        `Current tank level cannot exceed the car tank capacity of ${car.tankCapacity} liters`,
+      );
+    }
+
     return this.withUploadedImage(file, (url) =>
       this.advance(
         id,
@@ -219,6 +233,7 @@ export class PaymentVerificationsService {
         PaymentVerificationStatus.PUMP_READING_CAPTURED,
         {
           carDashboardImageAfter: url,
+          currentTankLevelLiters: dto.currentTankLevelLiters,
           status: PaymentVerificationStatus.DASHBOARD_AFTER_FUELING,
         },
       ),

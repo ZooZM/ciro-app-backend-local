@@ -1,7 +1,8 @@
+import { StationResponseDto } from '../interface/station-response.dto';
 import { Station } from '../schemas/station.schema';
 
 export class StationMapper {
-  static toDto(entity: Station) {
+  static toResponseDto(entity: Station): StationResponseDto {
     return {
       id: entity._id.toString(),
       name: entity.name,
@@ -14,7 +15,7 @@ export class StationMapper {
     };
   }
 
-  static toDtosList(list: Station[]) {
-    return list.map((entity) => this.toDto(entity));
+  static toResponseDtos(entities: Station[]): StationResponseDto[] {
+    return entities.map((entity) => this.toResponseDto(entity));
   }
 }

@@ -40,10 +40,11 @@ export class CiroFuelPaymentsService {
    * terminal or returned to pending so the queue can retry safely.
    */
   async processPendingTransaction(transactionId: string): Promise<void> {
-    const transaction = await this.ciroFuelransactionsRepository.claimForPayment(
-      transactionId,
-      new Date(Date.now() - CIRO_FUEL_PAYMENT_PROCESSING_LEASE_MS),
-    );
+    const transaction =
+      await this.ciroFuelransactionsRepository.claimForPayment(
+        transactionId,
+        new Date(Date.now() - CIRO_FUEL_PAYMENT_PROCESSING_LEASE_MS),
+      );
     // Duplicate jobs are expected; only an eligible transaction is processed.
     if (!transaction) return;
 
@@ -70,11 +71,15 @@ export class CiroFuelPaymentsService {
     } catch (error) {
       if (error instanceof InsufficientFuelWalletBalanceException) {
         // Insufficient funds is a terminal business outcome, not a retryable error.
-        await this.ciroFuelransactionsRepository.markPaymentFailed(transactionId);
+        await this.ciroFuelransactionsRepository.markPaymentFailed(
+          transactionId,
+        );
         return;
       }
       // Let BullMQ retry unexpected failures after making the transaction claimable.
-      await this.ciroFuelransactionsRepository.returnPaymentToPending(transactionId);
+      await this.ciroFuelransactionsRepository.returnPaymentToPending(
+        transactionId,
+      );
       throw error;
     }
 
@@ -98,7 +103,9 @@ export class CiroFuelPaymentsService {
           amountMinor,
           hold.attempt,
         );
-        await this.ciroFuelransactionsRepository.returnPaymentToPending(transactionId);
+        await this.ciroFuelransactionsRepository.returnPaymentToPending(
+          transactionId,
+        );
         throw error;
       }
 
@@ -130,7 +137,9 @@ export class CiroFuelPaymentsService {
 
   private async markCompleted(transactionId: string): Promise<void> {
     const completed =
-      await this.ciroFuelransactionsRepository.markPaymentCompleted(transactionId);
+      await this.ciroFuelransactionsRepository.markPaymentCompleted(
+        transactionId,
+      );
     if (!completed) {
       throw new ConflictException(
         'Transaction changed while recording payment completion',

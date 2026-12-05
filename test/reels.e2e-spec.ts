@@ -24,7 +24,10 @@ import {
   NotificationEvent,
   NotificationEventDocument,
 } from '../src/modules/reels/schemas/notification-event.schema';
-import { Follow, FollowDocument } from '../src/modules/reels/schemas/follow.schema';
+import {
+  Follow,
+  FollowDocument,
+} from '../src/modules/reels/schemas/follow.schema';
 
 /** A minimal, real, parseable WAV buffer — lets FR-060a's server-side
  * duration check run against a genuine container without needing ffmpeg in
@@ -910,7 +913,10 @@ describe('Reels module (e2e)', () => {
         .send({ reason: 'other', customReason: 'a real reason' })
         .expect(201);
 
-      const pendingId = await createRawReelHelper(ownerId, ReelStatus.PENDING_MODERATION);
+      const pendingId = await createRawReelHelper(
+        ownerId,
+        ReelStatus.PENDING_MODERATION,
+      );
       const otherToken = await tokenFor('000000000000000000000024');
       await request(app.getHttpServer())
         .post(`/api/reels/${pendingId}/report`)
@@ -1214,7 +1220,10 @@ describe('Reels module (e2e)', () => {
     it('404s reposting a pending or hidden reel', async () => {
       const ownerId = '000000000000000000000072';
       const reposterToken = await tokenFor('000000000000000000000073');
-      const pendingId = await createRawReelHelper(ownerId, ReelStatus.PENDING_MODERATION);
+      const pendingId = await createRawReelHelper(
+        ownerId,
+        ReelStatus.PENDING_MODERATION,
+      );
       const hiddenId = await createRawReelHelper(ownerId, ReelStatus.HIDDEN);
 
       await request(app.getHttpServer())
@@ -1234,7 +1243,9 @@ describe('Reels module (e2e)', () => {
       const viewerToken = await tokenFor(viewerId);
       const followeeToken = await tokenFor(followeeId);
       await tokenFor(creatorId);
-      await userModel.findByIdAndUpdate(followeeId, { username: 'friendly_follower' });
+      await userModel.findByIdAndUpdate(followeeId, {
+        username: 'friendly_follower',
+      });
       await followModel.create({
         followerId: new mongoose.Types.ObjectId(viewerId),
         followeeId: new mongoose.Types.ObjectId(followeeId),
@@ -1250,11 +1261,16 @@ describe('Reels module (e2e)', () => {
         .get('/api/reels?limit=25')
         .set('Authorization', `Bearer ${viewerToken}`)
         .expect(200);
-      const occurrences = (forYou.body as FeedBody).items.filter((i) => i.id === reelId);
+      const occurrences = (forYou.body as FeedBody).items.filter(
+        (i) => i.id === reelId,
+      );
       expect(occurrences).toHaveLength(1);
       expect(
-        (occurrences[0] as unknown as { repostedBy: { username: string } | null })
-          .repostedBy?.username,
+        (
+          occurrences[0] as unknown as {
+            repostedBy: { username: string } | null;
+          }
+        ).repostedBy?.username,
       ).toBe('friendly_follower');
 
       const following = await request(app.getHttpServer())
@@ -1264,11 +1280,15 @@ describe('Reels module (e2e)', () => {
       const followingItems = following.body as unknown as {
         items: { id: string; repostedBy: unknown }[];
       };
-      expect(followingItems.items.every((i) => i.repostedBy === null)).toBe(true);
+      expect(followingItems.items.every((i) => i.repostedBy === null)).toBe(
+        true,
+      );
       expect(followingItems.items.map((i) => i.id)).not.toContain(reelId);
 
       // Reposting never notifies the creator (FR-073).
-      const events = await notificationEventModel.find({ reelId: new mongoose.Types.ObjectId(reelId) }).exec();
+      const events = await notificationEventModel
+        .find({ reelId: new mongoose.Types.ObjectId(reelId) })
+        .exec();
       expect(events).toHaveLength(0);
 
       // Un-repost -> injection gone on the next fetch.
@@ -1280,9 +1300,12 @@ describe('Reels module (e2e)', () => {
         .get('/api/reels?limit=25')
         .set('Authorization', `Bearer ${viewerToken}`)
         .expect(200);
-      const stillThere = (afterUnrepost.body as FeedBody).items.find((i) => i.id === reelId);
+      const stillThere = (afterUnrepost.body as FeedBody).items.find(
+        (i) => i.id === reelId,
+      );
       expect(
-        (stillThere as unknown as { repostedBy: unknown } | undefined)?.repostedBy ?? null,
+        (stillThere as unknown as { repostedBy: unknown } | undefined)
+          ?.repostedBy ?? null,
       ).toBeNull();
     });
 
@@ -1314,9 +1337,12 @@ describe('Reels module (e2e)', () => {
         .get('/api/reels?limit=25')
         .set('Authorization', `Bearer ${viewerToken}`)
         .expect(200);
-      const ownItem = (feedBeforeBlock.body as FeedBody).items.find((i) => i.id === ownReelId);
+      const ownItem = (feedBeforeBlock.body as FeedBody).items.find(
+        (i) => i.id === ownReelId,
+      );
       expect(
-        (ownItem as unknown as { repostedBy: { id: string } | null })?.repostedBy?.id,
+        (ownItem as unknown as { repostedBy: { id: string } | null })
+          ?.repostedBy?.id,
       ).toBe(viewerId);
 
       // Block the reposter — the reposter-edge suppression applies (FR-078)
@@ -1329,9 +1355,12 @@ describe('Reels module (e2e)', () => {
         .get('/api/reels?limit=25')
         .set('Authorization', `Bearer ${viewerToken}`)
         .expect(200);
-      const suppressed = (feedAfterBlock.body as FeedBody).items.find((i) => i.id === reelId);
+      const suppressed = (feedAfterBlock.body as FeedBody).items.find(
+        (i) => i.id === reelId,
+      );
       expect(
-        (suppressed as unknown as { repostedBy: unknown } | undefined)?.repostedBy ?? null,
+        (suppressed as unknown as { repostedBy: unknown } | undefined)
+          ?.repostedBy ?? null,
       ).toBeNull();
     });
 
@@ -1387,9 +1416,9 @@ describe('Reels module (e2e)', () => {
         .get(`/api/reels/${reelId}`)
         .set('Authorization', `Bearer ${otherToken}`)
         .expect(200);
-      expect((publishedFetch.body as ReelBody & { status: string }).status).toBe(
-        'published',
-      );
+      expect(
+        (publishedFetch.body as ReelBody & { status: string }).status,
+      ).toBe('published');
 
       const lina = await userModel.findOne({ username: 'lina.k' }).exec();
       // Mongoose's automatic string→ObjectId query casting doesn't apply
@@ -1592,7 +1621,12 @@ describe('Reels module (e2e)', () => {
 
   describe('followed-users list (FR-084, v5)', () => {
     interface FollowingUsersBody {
-      items: { id: string; username: string; name: string; avatarUrl: string }[];
+      items: {
+        id: string;
+        username: string;
+        name: string;
+        avatarUrl: string;
+      }[];
       nextCursor: string | null;
     }
 
@@ -1802,8 +1836,14 @@ describe('Reels module (e2e)', () => {
       const bToken = await tokenFor(followeeBId);
       const strangerToken = await tokenFor(strangerId);
       await tokenFor(creatorId);
-      await userModel.findByIdAndUpdate(followeeAId, { username: 'a_user', name: 'A User' });
-      await userModel.findByIdAndUpdate(followeeBId, { username: 'b_user', name: 'B User' });
+      await userModel.findByIdAndUpdate(followeeAId, {
+        username: 'a_user',
+        name: 'A User',
+      });
+      await userModel.findByIdAndUpdate(followeeBId, {
+        username: 'b_user',
+        name: 'B User',
+      });
       await followModel.create({
         followerId: new mongoose.Types.ObjectId(viewerId),
         followeeId: new mongoose.Types.ObjectId(followeeAId),
@@ -1826,7 +1866,9 @@ describe('Reels module (e2e)', () => {
         .get(`/api/reels/${reel}/reposters`)
         .set('Authorization', `Bearer ${viewerToken}`)
         .expect(200);
-      const ids = (sheet.body as { items: { id: string }[] }).items.map((i) => i.id);
+      const ids = (sheet.body as { items: { id: string }[] }).items.map(
+        (i) => i.id,
+      );
       expect(ids).toHaveLength(3);
       expect(ids[0]).toBe(strangerId);
 
@@ -1835,7 +1877,9 @@ describe('Reels module (e2e)', () => {
         .get('/api/reels?limit=25')
         .set('Authorization', `Bearer ${viewerToken}`)
         .expect(200);
-      const item = (forYou.body as FeedBody).items.find((i) => i.id === reel) as unknown as {
+      const item = (forYou.body as FeedBody).items.find(
+        (i) => i.id === reel,
+      ) as unknown as {
         repostersCount: number;
         topReposters: { id: string }[];
       };
