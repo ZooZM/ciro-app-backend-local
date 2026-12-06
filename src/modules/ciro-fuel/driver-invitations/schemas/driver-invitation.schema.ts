@@ -35,4 +35,18 @@ export class DriverInvitation {
 export const DriverInvitationSchema =
   SchemaFactory.createForClass(DriverInvitation);
 
-DriverInvitationSchema.index({ owner: 1, driver: 1, car: 1 }, { unique: true });
+/** Old unique index (any status), dropped at startup. */
+export const LEGACY_INVITATION_INDEX = 'owner_1_driver_1_car_1';
+
+// B-08: one *open* invitation per owner, driver and car; a rejected or
+// accepted one doesn't block a new invite.
+DriverInvitationSchema.index(
+  { owner: 1, driver: 1, car: 1 },
+  {
+    name: 'owner_driver_car_sent_unique',
+    unique: true,
+    partialFilterExpression: { status: DriverInvitationStatus.SENT },
+  },
+);
+DriverInvitationSchema.index({ driver: 1, createdAt: -1 });
+DriverInvitationSchema.index({ owner: 1, createdAt: -1 });

@@ -49,6 +49,42 @@ export class CarsRepository {
       .exec();
   }
 
+  /** B-05: active cars the user drives, with the owner's name and photo. */
+  async findDriving(userId: string): Promise<CarLean[]> {
+    return this.carsModel
+      .find({
+        drivers: new Types.ObjectId(userId),
+        isActive: true,
+        deletedAt: null,
+      })
+      .populate('owner', 'name avatarUrl username')
+      .lean()
+      .exec();
+  }
+
+  /** B-07: takes [driverId] out of the car's drivers. */
+  async removeDriver(carId: string, driverId: string): Promise<Car | null> {
+    return this.carsModel.findOneAndUpdate(
+      { _id: carId, deletedAt: null },
+      { $pull: { drivers: new Types.ObjectId(driverId) } },
+      { returnDocument: 'after' },
+    );
+  }
+
+  /** How many of the owner's other cars the driver still drives. */
+  async countDrivenByOwner(
+    ownerId: string,
+    driverId: string,
+    exceptCarId: string,
+  ): Promise<number> {
+    return this.carsModel.countDocuments({
+      owner: new Types.ObjectId(ownerId),
+      drivers: new Types.ObjectId(driverId),
+      _id: { $ne: new Types.ObjectId(exceptCarId) },
+      deletedAt: null,
+    });
+  }
+
   async findAllByOwnerId(id: string): Promise<CarLean[]> {
     return this.carsModel.find({ owner: id, deletedAt: null }).lean().exec();
   }

@@ -30,6 +30,8 @@ export class DriverInvitationMapper {
       createdAt: entity.createdAt,
       updatedAt: entity.updatedAt,
       car: CarMapper.toCarSummaryResponseDto(entity.car),
+      owner: CarMapper.toPopulatedUserResponseDto(entity.owner),
+      driver: CarMapper.toPopulatedUserResponseDto(entity.driver),
     };
   }
 }

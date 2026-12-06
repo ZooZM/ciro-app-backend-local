@@ -1,16 +1,23 @@
 import {
+  BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { CreateDriverInvitationDto } from './dto/create-driver-invitation.dto';
 import { DriverInvitationsRepository } from './driver-invitations.repository';
-import { DriverInvitationDocument } from './schemas/driver-invitation.schema';
+import {
+  DriverInvitationDocument,
+  DriverInvitationLean,
+} from './schemas/driver-invitation.schema';
 import { DriverInvitationStatus } from './enum/driver-invitation-status.enum';
 import { UsersService } from '../../users/users.service';
 import { CarsService } from '../cars/cars.service';
 import { OwnerDriversService } from '../owner-drivers/owner-drivers.service';
 import { toIdString } from '../mapper.utils';
+import { FuelErrorCode, fuelException } from '../fuel-error-codes';
+import { isDuplicateKeyError } from '../../wallet/ledger.errors';
 
 @Injectable()
 export class DriverInvitationsService {
@@ -38,14 +45,62 @@ export class DriverInvitationsService {
       throw new NotFoundException('Driver not found');
     }
 
-    const existingCar = await this.carsService.exists(
+    // B-08: only the car's owner invites, never themselves, never someone
+    // who already drives the car.
+    const car = await this.carsService.findById(createDriverInvitationDto.car);
+    if (toIdString(car.owner) !== createDriverInvitationDto.owner) {
+      throw new ForbiddenException('Only the car owner can invite drivers');
+    }
+    if (createDriverInvitationDto.driver === createDriverInvitationDto.owner) {
+      throw new BadRequestException('The owner cannot be a driver');
+    }
+    if (
+      (car.drivers ?? []).some(
+        (d) => toIdString(d) === createDriverInvitationDto.driver,
+      )
+    ) {
+      throw fuelException(
+        ConflictException,
+        FuelErrorCode.INVITE_EXISTS,
+        'This person already drives the car',
+      );
+    }
+    const open = await this.driverInvitationsRepository.findOpen(
+      createDriverInvitationDto.owner,
+      createDriverInvitationDto.driver,
       createDriverInvitationDto.car,
     );
-    if (!existingCar) {
-      throw new NotFoundException('Car not found');
+    if (open) {
+      throw this.inviteExists();
     }
 
-    return this.driverInvitationsRepository.create(createDriverInvitationDto);
+    try {
+      return await this.driverInvitationsRepository.create(
+        createDriverInvitationDto,
+      );
+    } catch (error) {
+      // Lost a race with a concurrent invite (partial unique index).
+      if (isDuplicateKeyError(error)) throw this.inviteExists();
+      throw error;
+    }
+  }
+
+  private inviteExists() {
+    return fuelException(
+      ConflictException,
+      FuelErrorCode.INVITE_EXISTS,
+      'An invitation to this person for this car is already open',
+    );
+  }
+
+  /** B-06 */
+  findReceived(userId: string): Promise<DriverInvitationLean[]> {
+    return this.driverInvitationsRepository.findReceived(userId);
+  }
+
+  /** B-06 */
+  findSent(userId: string): Promise<DriverInvitationLean[]> {
+    return this.driverInvitationsRepository.findSent(userId);
   }
 
   findAll(): Promise<DriverInvitationDocument[]> {

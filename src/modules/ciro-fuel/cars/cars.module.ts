@@ -5,6 +5,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { Car, CarSchema } from './schemas/car.schema';
 import { UsersModule } from '../../users/users.module';
 import { CarsRepository } from './cars.repository';
+import { OwnerDriversModule } from '../owner-drivers/owner-drivers.module';
 import {
   PaymentVerification,
   PaymentVerificationSchema,
@@ -17,6 +18,7 @@ import {
       { name: PaymentVerification.name, schema: PaymentVerificationSchema },
     ]),
     UsersModule,
+    OwnerDriversModule,
   ],
   controllers: [CarsController],
   providers: [CarsService, CarsRepository],

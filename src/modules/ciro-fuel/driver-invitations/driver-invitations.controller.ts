@@ -6,6 +6,7 @@ import {
   Param,
   Post,
   Put,
+  Request,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
@@ -43,6 +44,23 @@ export class DriverInvitationsController {
     return invitations.map((invitation) =>
       DriverInvitationMapper.toResponseDto(invitation),
     );
+  }
+
+  // B-06: declared before `:id`.
+  @UseGuards(JwtAuthGuard)
+  @Get('received')
+  async received(@Request() req: { user: { userId: string } }) {
+    const list = await this.driverInvitationsService.findReceived(
+      req.user.userId,
+    );
+    return list.map((i) => DriverInvitationMapper.toPopulatedResponseDto(i));
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('sent')
+  async sent(@Request() req: { user: { userId: string } }) {
+    const list = await this.driverInvitationsService.findSent(req.user.userId);
+    return list.map((i) => DriverInvitationMapper.toPopulatedResponseDto(i));
   }
 
   @UseGuards(JwtAuthGuard, InvitationPartyGuard)

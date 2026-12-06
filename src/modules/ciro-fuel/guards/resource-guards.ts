@@ -16,6 +16,13 @@ export const CarOwnerGuard = createResourceGuard({
   method: 'findById',
   fields: ['owner'],
 });
+/** `/cars/:carId/...` routes. */
+export const CarOwnerByCarIdGuard = createResourceGuard({
+  service: CarsService,
+  method: 'findById',
+  param: 'carId',
+  fields: ['owner'],
+});
 export const OwnershipRecordGuard = createResourceGuard({
   service: CarOwnershipsService,
   method: 'findById',

@@ -4,6 +4,7 @@ import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { SelfGuard } from './self.guard';
 import {
   CarMemberGuard,
+  CarOwnerByCarIdGuard,
   CarOwnerGuard,
   InvitationDriverGuard,
   InvitationOwnerGuard,
@@ -21,6 +22,7 @@ export function allowAllGuards(builder: TestingModuleBuilder) {
     JwtAuthGuard,
     SelfGuard,
     CarMemberGuard,
+    CarOwnerByCarIdGuard,
     CarOwnerGuard,
     InvitationDriverGuard,
     InvitationOwnerGuard,

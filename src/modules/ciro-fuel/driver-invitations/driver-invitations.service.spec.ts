@@ -1,4 +1,9 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { CarsService } from '../cars/cars.service';
@@ -20,9 +25,12 @@ describe('DriverInvitationsService', () => {
     exists: jest.Mock;
     acceptInvitation: jest.Mock;
     rejectInvitation: jest.Mock;
+    findOpen: jest.Mock;
+    findReceived: jest.Mock;
+    findSent: jest.Mock;
   };
   let usersService: { exists: jest.Mock };
-  let carsService: { exists: jest.Mock };
+  let carsService: { exists: jest.Mock; findById: jest.Mock };
   let ownerDriversService: { addDriver: jest.Mock };
 
   const id = '507f1f77bcf86cd799439011';
@@ -51,9 +59,19 @@ describe('DriverInvitationsService', () => {
       exists: jest.fn().mockResolvedValue({ _id: new Types.ObjectId(id) }),
       acceptInvitation: jest.fn(),
       rejectInvitation: jest.fn(),
+      findOpen: jest.fn().mockResolvedValue(null),
+      findReceived: jest.fn(),
+      findSent: jest.fn(),
     };
     usersService = { exists: jest.fn().mockResolvedValue(true) };
-    carsService = { exists: jest.fn().mockResolvedValue(true) };
+    carsService = {
+      exists: jest.fn().mockResolvedValue(true),
+      findById: jest.fn().mockResolvedValue({
+        _id: new Types.ObjectId(createDto.car),
+        owner: new Types.ObjectId(createDto.owner),
+        drivers: [],
+      }),
+    };
     ownerDriversService = { addDriver: jest.fn().mockResolvedValue({}) };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -79,7 +97,7 @@ describe('DriverInvitationsService', () => {
       await expect(service.create(createDto)).resolves.toBe(invitation);
       expect(usersService.exists).toHaveBeenNthCalledWith(1, createDto.owner);
       expect(usersService.exists).toHaveBeenNthCalledWith(2, createDto.driver);
-      expect(carsService.exists).toHaveBeenCalledWith(createDto.car);
+      expect(carsService.findById).toHaveBeenCalledWith(createDto.car);
       expect(driverInvitationsRepository.create).toHaveBeenCalledWith(
         createDto,
       );
@@ -106,12 +124,80 @@ describe('DriverInvitationsService', () => {
     });
 
     it('rejects creation when the car does not exist', async () => {
-      carsService.exists.mockResolvedValue(false);
+      carsService.findById.mockRejectedValue(
+        new NotFoundException('Car not found'),
+      );
 
       await expect(service.create(createDto)).rejects.toThrow(
         new NotFoundException('Car not found'),
       );
       expect(driverInvitationsRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('B-08: only the car owner can invite', async () => {
+      carsService.findById.mockResolvedValue({
+        owner: new Types.ObjectId('507f1f77bcf86cd799439055'),
+        drivers: [],
+      });
+      await expect(service.create(createDto)).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('B-08: the owner cannot invite themselves', async () => {
+      await expect(
+        service.create({ ...createDto, driver: createDto.owner }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('B-08: someone who already drives the car is refused', async () => {
+      carsService.findById.mockResolvedValue({
+        owner: new Types.ObjectId(createDto.owner),
+        drivers: [new Types.ObjectId(createDto.driver)],
+      });
+      const err = await service.create(createDto).catch((e) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(driverInvitationsRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('B-08: a second sent invitation is 409 FUEL_INVITE_EXISTS', async () => {
+      driverInvitationsRepository.findOpen.mockResolvedValue({ _id: id });
+      const err = await service.create(createDto).catch((e) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        error: 'FUEL_INVITE_EXISTS',
+      });
+    });
+
+    it('B-08: the unique index turns a lost race into the same 409', async () => {
+      driverInvitationsRepository.create.mockRejectedValue({ code: 11000 });
+      const err = await service.create(createDto).catch((e) => e);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        error: 'FUEL_INVITE_EXISTS',
+      });
+    });
+
+    it('B-08: a re-invite after a rejection is allowed', async () => {
+      // findOpen only matches status "sent", so a rejected one doesn't block.
+      driverInvitationsRepository.findOpen.mockResolvedValue(null);
+      driverInvitationsRepository.create.mockResolvedValue(invitation);
+      await expect(service.create(createDto)).resolves.toBe(invitation);
+    });
+  });
+
+  describe('B-06 lists', () => {
+    it('received is filtered by the JWT user', async () => {
+      driverInvitationsRepository.findReceived.mockResolvedValue([invitation]);
+      await expect(service.findReceived('u1')).resolves.toEqual([invitation]);
+      expect(driverInvitationsRepository.findReceived).toHaveBeenCalledWith(
+        'u1',
+      );
+    });
+
+    it('sent is filtered by the JWT user', async () => {
+      driverInvitationsRepository.findSent.mockResolvedValue([invitation]);
+      await expect(service.findSent('u1')).resolves.toEqual([invitation]);
+      expect(driverInvitationsRepository.findSent).toHaveBeenCalledWith('u1');
     });
   });
 

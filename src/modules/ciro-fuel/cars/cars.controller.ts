@@ -6,12 +6,17 @@ import {
   Param,
   Delete,
   Put,
+  Request,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { Self, SelfGuard } from '../guards/self.guard';
 import { AdminKeyGuard } from '../../../common/guards/admin-key.guard';
-import { CarMemberGuard, CarOwnerGuard } from '../guards/resource-guards';
+import {
+  CarMemberGuard,
+  CarOwnerByCarIdGuard,
+  CarOwnerGuard,
+} from '../guards/resource-guards';
 import { CarsService } from './cars.service';
 import { CreateCarDto } from './dto/create-car.dto';
 import { UpdateCarDto } from './dto/update-car.dto';
@@ -47,6 +52,14 @@ export class CarsController {
     return cars.map(CarMapper.toResponseDto);
   }
 
+  // B-05: declared before `:id`.
+  @UseGuards(JwtAuthGuard)
+  @Get('driving')
+  async findDriving(@Request() req: { user: { userId: string } }) {
+    const cars = await this.carsService.findDriving(req.user.userId);
+    return cars.map((c) => CarMapper.toPopulatedResponseDto(c));
+  }
+
   @UseGuards(JwtAuthGuard, CarMemberGuard)
   @Get(':id')
   async findById(@Param('id') id: string) {
@@ -65,6 +78,17 @@ export class CarsController {
   @Delete(':id')
   async remove(@Param('id') id: string) {
     const car = await this.carsService.remove(id);
+    return CarMapper.toResponseDto(car);
+  }
+
+  // B-07
+  @UseGuards(JwtAuthGuard, CarOwnerByCarIdGuard)
+  @Delete(':carId/drivers/:driverId')
+  async removeDriver(
+    @Param('carId') carId: string,
+    @Param('driverId') driverId: string,
+  ) {
+    const car = await this.carsService.removeDriver(carId, driverId);
     return CarMapper.toResponseDto(car);
   }
 

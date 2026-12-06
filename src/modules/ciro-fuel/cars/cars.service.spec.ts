@@ -5,6 +5,7 @@ import { CarSchema } from './schemas/car.schema';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { UsersService } from '../../users/users.service';
+import { OwnerDriversService } from '../owner-drivers/owner-drivers.service';
 import { CarsRepository } from './cars.repository';
 import { CarsService } from './cars.service';
 import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
@@ -30,8 +31,12 @@ describe('CarsService', () => {
     update: jest.Mock;
     remove: jest.Mock;
     adminUpdate: jest.Mock;
+    findDriving: jest.Mock;
+    removeDriver: jest.Mock;
+    countDrivenByOwner: jest.Mock;
   };
   let usersService: { exists: jest.Mock };
+  let ownerDriversService: { removeDriver: jest.Mock };
 
   const ownerId = '507f1f77bcf86cd799439011';
   const now = new Date('2026-01-01T00:00:00.000Z');
@@ -75,14 +80,19 @@ describe('CarsService', () => {
       update: jest.fn(),
       remove: jest.fn(),
       adminUpdate: jest.fn(),
+      findDriving: jest.fn(),
+      removeDriver: jest.fn(),
+      countDrivenByOwner: jest.fn(),
     };
     usersService = { exists: jest.fn() };
+    ownerDriversService = { removeDriver: jest.fn().mockResolvedValue({}) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         CarsService,
         { provide: CarsRepository, useValue: carsRepository },
         { provide: UsersService, useValue: usersService },
+        { provide: OwnerDriversService, useValue: ownerDriversService },
       ],
     }).compile();
 
@@ -354,6 +364,66 @@ describe('CarsService', () => {
         Date,
       ];
       expect(notIdleSince.getTime()).toBeLessThan(Date.now());
+    });
+  });
+
+  describe('B-05 driving', () => {
+    it("asks the repository for the user's cars", async () => {
+      carsRepository.findDriving.mockResolvedValue([car]);
+      await expect(service.findDriving(ownerId)).resolves.toEqual([car]);
+      expect(carsRepository.findDriving).toHaveBeenCalledWith(ownerId);
+    });
+  });
+
+  describe('B-07 removeDriver', () => {
+    const driverId = '507f191e810c19729de860ea';
+    const withDriver = { ...car, drivers: [new Types.ObjectId(driverId)] };
+
+    it('404s when the user is not a driver of the car', async () => {
+      carsRepository.findById.mockResolvedValue({ ...car, drivers: [] });
+      await expect(service.removeDriver('car-id', driverId)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(carsRepository.removeDriver).not.toHaveBeenCalled();
+    });
+
+    it('removes the owner link too when no other car of the owner is driven', async () => {
+      carsRepository.findById.mockResolvedValue(withDriver);
+      carsRepository.removeDriver.mockResolvedValue({ ...car, drivers: [] });
+      carsRepository.countDrivenByOwner.mockResolvedValue(0);
+
+      await service.removeDriver('car-id', driverId);
+
+      expect(carsRepository.removeDriver).toHaveBeenCalledWith(
+        'car-id',
+        driverId,
+      );
+      expect(ownerDriversService.removeDriver).toHaveBeenCalledWith(
+        ownerId,
+        driverId,
+      );
+    });
+
+    it('keeps the owner link while the driver drives another car', async () => {
+      carsRepository.findById.mockResolvedValue(withDriver);
+      carsRepository.removeDriver.mockResolvedValue({ ...car, drivers: [] });
+      carsRepository.countDrivenByOwner.mockResolvedValue(1);
+
+      await service.removeDriver('car-id', driverId);
+
+      expect(ownerDriversService.removeDriver).not.toHaveBeenCalled();
+    });
+
+    it('ignores a missing owner-drivers list', async () => {
+      carsRepository.findById.mockResolvedValue(withDriver);
+      carsRepository.removeDriver.mockResolvedValue({ ...car, drivers: [] });
+      carsRepository.countDrivenByOwner.mockResolvedValue(0);
+      ownerDriversService.removeDriver.mockRejectedValue(
+        new NotFoundException('none'),
+      );
+      await expect(
+        service.removeDriver('car-id', driverId),
+      ).resolves.toBeDefined();
     });
   });
 });

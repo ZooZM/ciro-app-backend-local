@@ -32,6 +32,7 @@ import { CarsModule } from '../src/modules/ciro-fuel/cars/cars.module';
 import { StationsModule } from '../src/modules/ciro-fuel/stations/stations.module';
 import { FuelPricesModule } from '../src/modules/ciro-fuel/fuel-prices/fuel-prices.module';
 import { PaymentVerificationsModule } from '../src/modules/ciro-fuel/payment-verifications/payment-verifications.module';
+import { DriverInvitationsModule } from '../src/modules/ciro-fuel/driver-invitations/driver-invitations.module';
 import { CiroFuelTransactionsModule } from '../src/modules/ciro-fuel/ciro-fuel-transactions/ciro-fuel-transactions.module';
 import { CiroFuelTransaction } from '../src/modules/ciro-fuel/ciro-fuel-transactions/schemas/ciro-fuel-transaction.schema';
 import { PaymentVerification } from '../src/modules/ciro-fuel/payment-verifications/schemas/payment-verification.schema';
@@ -72,6 +73,7 @@ describe('Ciro Fuel session (e2e)', () => {
         FuelPricesModule,
         PaymentVerificationsModule,
         CiroFuelTransactionsModule,
+        DriverInvitationsModule,
       ],
       env: {
         CIRO_FUEL_PAYMENT_VERIFICATION_SESSION_TTL_MS: '600000',
@@ -693,6 +695,114 @@ describe('Ciro Fuel session (e2e)', () => {
         .set(owner.auth)
         .send(body({ licensePlate: 'ABJ7401' }))
         .expect(201);
+    });
+  });
+
+  describe('drivers (B-05 – B-08)', () => {
+    const invite = (carId: string, who: TestUser = driver, by = owner) =>
+      request(server)
+        .post('/driver-invitations')
+        .set(by.auth)
+        .send({ owner: by.id, driver: who.id, car: carId });
+
+    it('invite → accept → driving → start ok → remove → start 403', async () => {
+      const car = await newCar();
+      const inv = await invite(car.id).expect(201);
+      const invId = inv.body.data.id as string;
+
+      // B-06: the lists are populated and filtered by the JWT user.
+      const received = await request(server)
+        .get('/driver-invitations/received')
+        .set(driver.auth)
+        .expect(200);
+      const row = (
+        received.body.data as { id: string; owner: { name: string } }[]
+      ).find((r) => r.id === invId);
+      expect(row?.owner.name).toBeTruthy();
+      const sent = await request(server)
+        .get('/driver-invitations/sent')
+        .set(owner.auth)
+        .expect(200);
+      expect(
+        (sent.body.data as { id: string }[]).some((r) => r.id === invId),
+      ).toBe(true);
+
+      // Only the invited driver answers.
+      await request(server)
+        .put(`/driver-invitations/${invId}/accept`)
+        .set(stranger.auth)
+        .expect(403);
+      await request(server)
+        .put(`/driver-invitations/${invId}/accept`)
+        .set(driver.auth)
+        .expect(200);
+
+      // B-05
+      const driving = await request(server)
+        .get('/cars/driving')
+        .set(driver.auth)
+        .expect(200);
+      const mine = (
+        driving.body.data as { id: string; owner: { id: string } }[]
+      ).find((c) => c.id === car.id);
+      expect(mine?.owner.id).toBe(owner.id);
+
+      const ok = await start(driver, car.tag).expect(201);
+      await request(server)
+        .post(`/payment-verification/${ok.body.data.id}/cancel`)
+        .set(driver.auth);
+
+      // B-07: only the owner removes.
+      await request(server)
+        .delete(`/cars/${car.id}/drivers/${driver.id}`)
+        .set(stranger.auth)
+        .expect(403);
+      await request(server)
+        .delete(`/cars/${car.id}/drivers/${driver.id}`)
+        .set(owner.auth)
+        .expect(200);
+      await request(server)
+        .delete(`/cars/${car.id}/drivers/${driver.id}`)
+        .set(owner.auth)
+        .expect(404);
+
+      const after = await start(driver, car.tag).expect(403);
+      expect(after.body.error ?? after.body.message).toContain(
+        'FUEL_NOT_CAR_DRIVER',
+      );
+      const drivingAfter = await request(server)
+        .get('/cars/driving')
+        .set(driver.auth)
+        .expect(200);
+      expect(
+        (drivingAfter.body.data as { id: string }[]).some(
+          (c) => c.id === car.id,
+        ),
+      ).toBe(false);
+    });
+
+    it('reject → re-invite, and a second open invite is 409', async () => {
+      const car = await newCar();
+      const first = await invite(car.id).expect(201);
+      const dup = await invite(car.id).expect(409);
+      expect(dup.body.error ?? dup.body.message).toContain(
+        'FUEL_INVITE_EXISTS',
+      );
+
+      await request(server)
+        .put(`/driver-invitations/${first.body.data.id}/reject`)
+        .set(driver.auth)
+        .expect(200);
+      await invite(car.id).expect(201);
+    });
+
+    it('only the owner of the car can invite', async () => {
+      const car = await newCar();
+      await request(server)
+        .post('/driver-invitations')
+        .set(stranger.auth)
+        .send({ owner: stranger.id, driver: driver.id, car: car.id })
+        .expect(403);
     });
   });
 });

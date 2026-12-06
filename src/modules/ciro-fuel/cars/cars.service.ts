@@ -11,6 +11,8 @@ import { Car, CarLean } from './schemas/car.schema';
 import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
 import { FuelErrorCode, fuelException } from '../fuel-error-codes';
 import { isDuplicateKeyError } from '../../wallet/ledger.errors';
+import { OwnerDriversService } from '../owner-drivers/owner-drivers.service';
+import { toIdString } from '../mapper.utils';
 import { CIRO_FUEL_PAYMENT_VERIFICATION_SESSION_TTL_MS } from '../payment-verifications/consts/payment-verification.constants';
 
 @Injectable()
@@ -18,6 +20,7 @@ export class CarsService {
   constructor(
     private readonly carsRepository: CarsRepository,
     private readonly usersService: UsersService,
+    private readonly ownerDriversService: OwnerDriversService,
   ) {}
 
   async create(createCarDto: CreateCarDto): Promise<Car> {
@@ -59,6 +62,47 @@ export class CarsService {
     }
 
     return car;
+  }
+
+  /** B-05 */
+  findDriving(userId: string): Promise<CarLean[]> {
+    return this.carsRepository.findDriving(userId);
+  }
+
+  /**
+   * B-07: the owner removes a driver from one car. The driver stays on the
+   * owner's driver list only while they still drive another of the owner's
+   * cars.
+   */
+  async removeDriver(carId: string, driverId: string): Promise<Car> {
+    const car = await this.findById(carId);
+    const isDriver = (car.drivers ?? []).some(
+      (d) => toIdString(d) === driverId,
+    );
+    if (!isDriver) {
+      throw new NotFoundException('Driver is not assigned to this car');
+    }
+
+    const updated = await this.carsRepository.removeDriver(carId, driverId);
+    if (!updated) {
+      throw new NotFoundException('Car not found');
+    }
+
+    const ownerId = toIdString(car.owner);
+    const others = await this.carsRepository.countDrivenByOwner(
+      ownerId,
+      driverId,
+      carId,
+    );
+    if (others === 0) {
+      try {
+        await this.ownerDriversService.removeDriver(ownerId, driverId);
+      } catch (error) {
+        // Not on the list (an older car): nothing to remove.
+        if (!(error instanceof NotFoundException)) throw error;
+      }
+    }
+    return updated;
   }
 
   async findById(id: string): Promise<CarLean> {

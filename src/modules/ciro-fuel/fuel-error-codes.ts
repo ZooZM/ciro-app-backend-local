@@ -18,6 +18,7 @@ export const FuelErrorCode = {
   PRICES_UNAVAILABLE: 'FUEL_PRICES_UNAVAILABLE',
   NOT_FOUND: 'FUEL_NOT_FOUND',
   PLATE_TAKEN: 'FUEL_PLATE_TAKEN',
+  INVITE_EXISTS: 'FUEL_INVITE_EXISTS',
 } as const;
 
 export type FuelErrorCodeValue =
