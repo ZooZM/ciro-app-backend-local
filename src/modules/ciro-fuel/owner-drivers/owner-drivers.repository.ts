@@ -5,8 +5,11 @@ import { isDuplicateKeyError } from '../../wallet/ledger.errors';
 import {
   OwnerDrivers,
   OwnerDriversDocument,
+  OwnerDriversLean,
 } from './schemas/owner-drivers.schema';
 import { Car, CarDocument } from '../cars/schemas/car.schema';
+import { runInTransaction } from '../common/run-in-transaction';
+import { CursorQuery, Page, paginate } from '../common/pagination';
 
 @Injectable()
 export class OwnerDriversRepository {
@@ -17,23 +20,9 @@ export class OwnerDriversRepository {
     @InjectConnection() private readonly connection: Connection,
   ) {}
 
-  /**
-   * Runs `fn` in one MongoDB transaction (needs a replica set). `fn` must write
-   * only through `session`; it is retried on transient errors.
-   */
-  async runInTransaction<T>(
-    fn: (session: ClientSession) => Promise<T>,
-  ): Promise<T> {
-    const session = await this.connection.startSession();
-    try {
-      let result!: T;
-      await session.withTransaction(async () => {
-        result = await fn(session);
-      });
-      return result;
-    } finally {
-      await session.endSession();
-    }
+  /** See `common/run-in-transaction.ts`: `fn` writes only through `session`. */
+  runInTransaction<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
+    return runInTransaction(this.connection, fn);
   }
 
   async create(
@@ -46,25 +35,37 @@ export class OwnerDriversRepository {
     });
   }
 
-  async findAll(): Promise<OwnerDriversDocument[]> {
-    return this.ownerDriversModel.find();
+  /** Admin list, newest first; a scan bounded by the page limit. */
+  findPage(query: CursorQuery): Promise<Page<OwnerDriversLean>> {
+    return paginate<OwnerDriversDocument, OwnerDriversLean>(
+      this.ownerDriversModel,
+      {},
+      query,
+    );
   }
 
-  async findById(id: string): Promise<OwnerDriversDocument | null> {
-    return this.ownerDriversModel.findById(id);
+  findById(id: string): Promise<OwnerDriversLean | null> {
+    return this.ownerDriversModel.findById(id).lean<OwnerDriversLean>().exec();
   }
 
-  async findByOwnerId(ownerId: string): Promise<OwnerDriversDocument | null> {
-    return this.ownerDriversModel.findOne({
-      owner: new Types.ObjectId(ownerId),
-    });
+  findByOwnerId(ownerId: string): Promise<OwnerDriversLean | null> {
+    return this.ownerDriversModel
+      .findOne({ owner: new Types.ObjectId(ownerId) })
+      .lean<OwnerDriversLean>()
+      .exec();
   }
 
-  /** The lists a user appears in as a driver, i.e. the owners they drive for. */
-  async findAllByDriverId(driverId: string): Promise<OwnerDriversDocument[]> {
-    return this.ownerDriversModel.find({
-      drivers: new Types.ObjectId(driverId),
-    });
+  /**
+   * The owners a user drives for: only the `owner` of each list that includes
+   * them, so the (possibly long) driver arrays are never loaded.
+   */
+  async findOwnersByDriverId(
+    driverId: string,
+  ): Promise<{ owner: Types.ObjectId }[]> {
+    return this.ownerDriversModel
+      .find({ drivers: new Types.ObjectId(driverId) }, { owner: 1, _id: 0 })
+      .lean<{ owner: Types.ObjectId }[]>()
+      .exec();
   }
 
   async existsByOwnerId(
@@ -82,7 +83,7 @@ export class OwnerDriversRepository {
   async addDriver(
     ownerId: string,
     driverId: string,
-  ): Promise<OwnerDriversDocument> {
+  ): Promise<OwnerDriversLean> {
     try {
       return await this.upsertDriver(ownerId, driverId);
     } catch (error) {
@@ -93,16 +94,19 @@ export class OwnerDriversRepository {
     }
   }
 
-  async removeDriver(
+  removeDriver(
     ownerId: string,
     driverId: string,
     session?: ClientSession,
-  ): Promise<OwnerDriversDocument | null> {
-    return this.ownerDriversModel.findOneAndUpdate(
-      { owner: new Types.ObjectId(ownerId) },
-      { $pull: { drivers: new Types.ObjectId(driverId) } },
-      { returnDocument: 'after', session },
-    );
+  ): Promise<OwnerDriversLean | null> {
+    return this.ownerDriversModel
+      .findOneAndUpdate(
+        { owner: new Types.ObjectId(ownerId) },
+        { $pull: { drivers: new Types.ObjectId(driverId) } },
+        { returnDocument: 'after', session },
+      )
+      .lean<OwnerDriversLean>()
+      .exec();
   }
 
   /** Takes the drivers off every car the owner owns. */
@@ -124,22 +128,28 @@ export class OwnerDriversRepository {
     );
   }
 
-  async delete(
+  delete(
     id: string,
     session?: ClientSession,
-  ): Promise<OwnerDriversDocument | null> {
-    return this.ownerDriversModel.findByIdAndDelete(id, { session });
+  ): Promise<OwnerDriversLean | null> {
+    return this.ownerDriversModel
+      .findByIdAndDelete(id, { session })
+      .lean<OwnerDriversLean>()
+      .exec();
   }
 
   private async upsertDriver(
     ownerId: string,
     driverId: string,
-  ): Promise<OwnerDriversDocument> {
-    const ownerDrivers = await this.ownerDriversModel.findOneAndUpdate(
-      { owner: new Types.ObjectId(ownerId) },
-      { $addToSet: { drivers: new Types.ObjectId(driverId) } },
-      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
-    );
+  ): Promise<OwnerDriversLean> {
+    const ownerDrivers = await this.ownerDriversModel
+      .findOneAndUpdate(
+        { owner: new Types.ObjectId(ownerId) },
+        { $addToSet: { drivers: new Types.ObjectId(driverId) } },
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+      )
+      .lean<OwnerDriversLean>()
+      .exec();
 
     if (!ownerDrivers) {
       throw new Error('Owner drivers upsert returned no document');

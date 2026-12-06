@@ -6,6 +6,7 @@ import {
   Param,
   Delete,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
@@ -15,6 +16,7 @@ import { StationsService } from './stations.service';
 import { CreateStationDto } from './dto/create-station.dto';
 import { UpdateStationDto } from './dto/update-station.dto';
 import { StationMapper } from './mapper/station.mapper';
+import { CursorQueryDto, mapPage } from '../common/pagination';
 
 @UseGuards(JwtAuthGuard)
 @Controller('stations')
@@ -28,16 +30,25 @@ export class StationsController {
     return StationMapper.toResponseDto(station);
   }
 
+  /** Active stations, newest first. */
   @Get()
-  async findAll() {
-    const stations = await this.stationsService.findAll();
-    return StationMapper.toResponseDtos(stations);
+  async findAll(@Query() query: CursorQueryDto) {
+    const page = await this.stationsService.findPage(query);
+    return mapPage(page, (station) => StationMapper.toResponseDto(station));
+  }
+
+  /** Every station, inactive ones included. Declared before `:id`. */
+  @UseGuards(AdminKeyGuard)
+  @Get('admin')
+  async adminFindAll(@Query() query: CursorQueryDto) {
+    const page = await this.stationsService.findPage(query, true);
+    return mapPage(page, (station) => StationMapper.toResponseDto(station));
   }
 
   @Get(':id')
   async findOne(@Param('id', ParseObjectIdPipe) id: string) {
     const station = await this.stationsService.findById(id);
-    return station ? StationMapper.toResponseDto(station) : null;
+    return StationMapper.toResponseDto(station);
   }
 
   @UseGuards(AdminKeyGuard)
@@ -47,13 +58,14 @@ export class StationsController {
     @Body() updateStationDto: UpdateStationDto,
   ) {
     const station = await this.stationsService.update(id, updateStationDto);
-    return station ? StationMapper.toResponseDto(station) : null;
+    return StationMapper.toResponseDto(station);
   }
 
+  /** Deactivates the station; it is never deleted (see StationsService). */
   @UseGuards(AdminKeyGuard)
   @Delete(':id')
   async remove(@Param('id', ParseObjectIdPipe) id: string) {
     const station = await this.stationsService.remove(id);
-    return station ? StationMapper.toResponseDto(station) : null;
+    return StationMapper.toResponseDto(station);
   }
 }

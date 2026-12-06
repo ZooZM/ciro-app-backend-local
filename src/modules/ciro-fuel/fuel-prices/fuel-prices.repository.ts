@@ -4,7 +4,7 @@ import {
   FUEL_PRICES_ID,
   FuelPrices,
   FuelPricesDocument,
-} from './schemas/fuel-prices.schmea';
+} from './schemas/fuel-prices.schema';
 import { Model } from 'mongoose';
 import { UpdateFuelPricesDto } from './dto/update-fuel-prices.dto';
 
@@ -15,10 +15,14 @@ export class FuelPricesRepository implements OnModuleInit {
     private readonly fuelPricesModel: Model<FuelPricesDocument>,
   ) {}
 
-  async getCurrent(): Promise<FuelPricesDocument | null> {
-    return this.fuelPricesModel.findById(FUEL_PRICES_ID).lean().exec();
+  async getCurrent(): Promise<FuelPrices | null> {
+    return this.fuelPricesModel
+      .findById(FUEL_PRICES_ID)
+      .lean<FuelPrices>()
+      .exec();
   }
 
+  /** Called only through FuelPricesService, which invalidates the cache. */
   async update(
     updateData: UpdateFuelPricesDto,
   ): Promise<FuelPricesDocument | null> {
@@ -34,6 +38,10 @@ export class FuelPricesRepository implements OnModuleInit {
       .exec();
   }
 
+  /**
+   * Seeds the single prices document when it is missing. Needs no cache
+   * invalidation: a missing document reads as null, and null is never cached.
+   */
   async onModuleInit() {
     await this.fuelPricesModel.updateOne(
       { _id: FUEL_PRICES_ID },

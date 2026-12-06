@@ -2,20 +2,69 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Types } from 'mongoose';
 import { CreateDriverInvitationDto } from './dto/create-driver-invitation.dto';
-import { DriverInvitationsRepository } from './driver-invitations.repository';
-import { DriverInvitationDocument } from './schemas/driver-invitation.schema';
+import { CreateDriverInvitationBatchDto } from './dto/create-driver-invitation-batch.dto';
+import {
+  DriverInvitationsRepository,
+  InvitationParty,
+} from './driver-invitations.repository';
+import {
+  DriverInvitation,
+  DriverInvitationLean,
+} from './schemas/driver-invitation.schema';
+import { DriverInvitationBatch } from './schemas/driver-invitation-batch.schema';
+import { ListDriverInvitationsQuery } from './dto/list-driver-invitations.query';
+import { Page } from '../common/pagination';
 import { DriverInvitationStatus } from './enum/driver-invitation-status.enum';
 import { UsersService } from '../../users/users.service';
 import { CarsService } from '../cars/cars.service';
-import { OwnerDriversService } from '../owner-drivers/owner-drivers.service';
-import { toIdString } from '../mapper.utils';
+import { normalizeId, toIdString } from '../mapper.utils';
 import { isDuplicateKeyError } from '../../wallet/ledger.errors';
+import {
+  ACCEPT_CONFLICT_RETRY,
+  CANNOT_INVITE_SELF,
+  DRIVER_ALREADY_ON_CAR,
+  DRIVER_NOT_FOUND,
+  DRIVERS_ALREADY_ON_CAR,
+  DRIVERS_NOT_FOUND,
+  DUPLICATE_DRIVERS,
+  INVITATION_ALREADY_PENDING,
+  INVITATION_EXPIRED,
+  INVITATION_NOT_FOUND,
+  INVITATIONS_ALREADY_PENDING,
+  MAX_ACCEPTED_TOO_HIGH,
+  ONLY_MAIN_OWNER_CAN_INVITE,
+  STALE_INVITATION,
+} from './consts/driver-invitation.constants';
 
-export const INVITATION_NOT_FOUND = 'Driver invitation not found';
+export { INVITATION_NOT_FOUND } from './consts/driver-invitation.constants';
+
+export interface InvitationBatchResult {
+  /** Null when no `maxAccepted` limit was given. */
+  batch: DriverInvitationBatch | null;
+  invitations: DriverInvitation[];
+}
+
+/** Why an accept was rolled back; handled after the transaction. */
+class AcceptAborted extends Error {
+  constructor(readonly reason: 'stale' | 'batch-full') {
+    super(reason);
+  }
+}
+
+/** 409 whose body lists the driver ids at fault in `data.driverIds`. */
+function driversConflict(message: string, driverIds: string[]) {
+  return new ConflictException({
+    message,
+    error: 'Conflict',
+    data: { driverIds },
+  });
+}
 
 @Injectable()
 export class DriverInvitationsService {
@@ -23,61 +72,57 @@ export class DriverInvitationsService {
     private readonly driverInvitationsRepository: DriverInvitationsRepository,
     private readonly usersService: UsersService,
     private readonly carsService: CarsService,
-    private readonly ownerDriversService: OwnerDriversService,
   ) {}
 
+  /** Invites one driver, with no limit. */
   async create(
     ownerId: string,
     createDriverInvitationDto: CreateDriverInvitationDto,
-  ): Promise<DriverInvitationDocument> {
-    const driverId = createDriverInvitationDto.driver.toLowerCase();
-
-    if (driverId === ownerId) {
-      throw new BadRequestException('Owner cannot invite themselves');
-    }
-
-    const existingDriver = await this.usersService.exists(driverId);
-    if (!existingDriver) {
-      throw new NotFoundException('Driver not found');
-    }
-
-    const car = await this.carsService.findById(createDriverInvitationDto.car);
-
-    if (toIdString(car.owner) !== ownerId) {
-      throw new ForbiddenException('Only the main owner can invite drivers');
-    }
-
-    if ((car.drivers ?? []).some((driver) => toIdString(driver) === driverId)) {
-      throw new ConflictException('Driver is already assigned to this car');
-    }
-
-    try {
-      return await this.driverInvitationsRepository.create(ownerId, {
-        driver: driverId,
-        car: createDriverInvitationDto.car,
-      });
-    } catch (error) {
-      // Partial unique index: one SENT invitation per (owner, driver, car).
-      if (isDuplicateKeyError(error)) {
-        throw new ConflictException('A pending invitation already exists');
-      }
-      throw error;
-    }
+  ): Promise<DriverInvitation> {
+    const { invitations } = await this.invite(
+      ownerId,
+      createDriverInvitationDto.car,
+      [createDriverInvitationDto.driver],
+    );
+    return invitations[0];
   }
 
-  findAllByOwnerId(ownerId: string): Promise<DriverInvitationDocument[]> {
-    return this.driverInvitationsRepository.findAllByOwnerId(ownerId);
+  /**
+   * Invites several drivers to one car, all or none. With `maxAccepted`, the
+   * invitations share a batch: once `maxAccepted` of them are accepted, the
+   * rest expire.
+   */
+  createBatch(
+    ownerId: string,
+    dto: CreateDriverInvitationBatchDto,
+  ): Promise<InvitationBatchResult> {
+    return this.invite(ownerId, dto.car, dto.drivers, dto.maxAccepted);
   }
 
-  findAllByDriverId(driverId: string): Promise<DriverInvitationDocument[]> {
-    return this.driverInvitationsRepository.findAllByDriverId(driverId);
+  /** Invitations the owner sent, newest first. */
+  findSentPage(
+    ownerId: string,
+    query: ListDriverInvitationsQuery,
+  ): Promise<Page<DriverInvitationLean>> {
+    return this.driverInvitationsRepository.findPage(
+      { owner: ownerId, status: query.status },
+      query,
+    );
+  }
+
+  /** Invitations the driver received, newest first. */
+  findReceivedPage(
+    driverId: string,
+    query: ListDriverInvitationsQuery,
+  ): Promise<Page<DriverInvitationLean>> {
+    return this.driverInvitationsRepository.findPage(
+      { driver: driverId, status: query.status },
+      query,
+    );
   }
 
   /** Only the inviting owner or the invited driver; anyone else gets 404. */
-  async findOneFor(
-    id: string,
-    userId: string,
-  ): Promise<DriverInvitationDocument> {
+  async findOneFor(id: string, userId: string): Promise<DriverInvitationLean> {
     const invitation = await this.findOne(id);
 
     if (
@@ -90,47 +135,135 @@ export class DriverInvitationsService {
     return invitation;
   }
 
-  async acceptInvitation(id: string, driverId: string): Promise<void> {
-    const invitation = await this.findPendingInvitation(id, 'driver', driverId);
-    const ownerId = toIdString(invitation.owner);
+  /**
+   * The driver accepts. In one transaction: the invitation becomes ACCEPTED,
+   * a batch slot is taken (the last slot expires the batch's other SENT
+   * invitations), the driver joins the car, only while the inviting owner
+   * still owns it, and the owner's driver list.
+   */
+  async acceptInvitation(
+    id: string,
+    driverId: string,
+  ): Promise<DriverInvitationLean> {
+    let accepted: DriverInvitationLean | null;
 
-    const car = await this.carsService.findById(toIdString(invitation.car));
+    try {
+      accepted = await this.driverInvitationsRepository.runInTransaction(
+        async (session) => {
+          const invitation = await this.driverInvitationsRepository.transition(
+            id,
+            'driver',
+            driverId,
+            DriverInvitationStatus.ACCEPTED,
+            session,
+          );
 
-    // The car was transferred after the invitation was sent.
-    if (toIdString(car.owner) !== ownerId) {
-      throw new ConflictException('Car has a new owner, invitation is stale');
+          // Nothing written yet, so returning commits an empty transaction.
+          if (!invitation) return null;
+
+          if (invitation.batch) {
+            const batch = await this.driverInvitationsRepository.takeBatchSlot(
+              invitation.batch,
+              session,
+            );
+
+            if (!batch) throw new AcceptAborted('batch-full');
+
+            if (batch.acceptedCount >= batch.maxAccepted) {
+              await this.driverInvitationsRepository.expirePendingInBatch(
+                invitation.batch,
+                session,
+              );
+            }
+          }
+
+          const added = await this.driverInvitationsRepository.addDriverToCar(
+            new Types.ObjectId(toIdString(invitation.car)),
+            invitation.owner,
+            invitation.driver,
+            session,
+          );
+
+          if (!added) throw new AcceptAborted('stale');
+
+          await this.driverInvitationsRepository.addOwnerDriver(
+            invitation.owner,
+            invitation.driver,
+            session,
+          );
+
+          return invitation;
+        },
+      );
+    } catch (error) {
+      if (error instanceof AcceptAborted) {
+        // The transaction rolled back; the invitation can never succeed.
+        await this.driverInvitationsRepository.markExpired(id);
+        throw error.reason === 'stale'
+          ? new ConflictException(STALE_INVITATION)
+          : new GoneException(INVITATION_EXPIRED);
+      }
+      // A concurrent first insert of the owner's driver list.
+      if (isDuplicateKeyError(error)) {
+        throw new ConflictException(ACCEPT_CONFLICT_RETRY);
+      }
+      throw error;
     }
 
-    // Runs before the status update: if a later step fails the invitation
-    // stays SENT, and a retry re-runs this safely ($addToSet is idempotent).
-    await this.ownerDriversService.addDriver(ownerId, driverId);
+    if (!accepted) {
+      return this.throwNotTransitioned(id, 'driver', driverId);
+    }
 
-    await this.driverInvitationsRepository.acceptInvitation(id);
+    return accepted;
   }
 
-  async rejectInvitation(id: string, driverId: string): Promise<void> {
-    await this.findPendingInvitation(id, 'driver', driverId);
+  async rejectInvitation(
+    id: string,
+    driverId: string,
+  ): Promise<DriverInvitationLean> {
+    const rejected = await this.driverInvitationsRepository.transition(
+      id,
+      'driver',
+      driverId,
+      DriverInvitationStatus.REJECTED,
+    );
 
-    await this.driverInvitationsRepository.rejectInvitation(id);
+    if (!rejected) {
+      return this.throwNotTransitioned(id, 'driver', driverId);
+    }
+
+    return rejected;
   }
 
   /** The inviting owner withdraws an invitation that is still SENT. */
   async cancelInvitation(
     id: string,
     ownerId: string,
-  ): Promise<DriverInvitationDocument> {
-    await this.findPendingInvitation(id, 'owner', ownerId);
+  ): Promise<DriverInvitationLean> {
+    const deleted = await this.driverInvitationsRepository.deletePending(
+      id,
+      ownerId,
+    );
 
-    return this.remove(id);
+    if (!deleted) {
+      return this.throwNotTransitioned(id, 'owner', ownerId);
+    }
+
+    return deleted;
   }
 
   // ----------------admin----------------
 
-  findAll(): Promise<DriverInvitationDocument[]> {
-    return this.driverInvitationsRepository.findAll();
+  findPage(
+    query: ListDriverInvitationsQuery,
+  ): Promise<Page<DriverInvitationLean>> {
+    return this.driverInvitationsRepository.findPage(
+      { status: query.status },
+      query,
+    );
   }
 
-  async findOne(id: string): Promise<DriverInvitationDocument> {
+  async findOne(id: string): Promise<DriverInvitationLean> {
     const invitation = await this.driverInvitationsRepository.findById(id);
 
     if (!invitation) {
@@ -140,7 +273,7 @@ export class DriverInvitationsService {
     return invitation;
   }
 
-  async remove(id: string): Promise<DriverInvitationDocument> {
+  async remove(id: string): Promise<DriverInvitationLean> {
     const invitation = await this.driverInvitationsRepository.delete(id);
 
     if (!invitation) {
@@ -150,27 +283,126 @@ export class DriverInvitationsService {
     return invitation;
   }
 
-  /**
-   * Only a SENT invitation can be accepted, rejected or cancelled, and only by
-   * the given party. Anyone else gets 404, so ids are not probeable.
-   */
-  private async findPendingInvitation(
-    id: string,
-    party: 'owner' | 'driver',
-    userId: string,
-  ): Promise<DriverInvitationDocument> {
-    const invitation = await this.driverInvitationsRepository.findById(id);
+  /** Shared by single and batch invites. */
+  private async invite(
+    ownerId: string,
+    carId: string,
+    drivers: string[],
+    maxAccepted?: number,
+  ): Promise<InvitationBatchResult> {
+    const owner = normalizeId(ownerId);
+    const driverIds = drivers.map(normalizeId);
+    const single = driverIds.length === 1;
 
-    if (!invitation || toIdString(invitation[party]) !== userId) {
-      throw new NotFoundException(INVITATION_NOT_FOUND);
+    if (new Set(driverIds).size !== driverIds.length) {
+      throw new BadRequestException(DUPLICATE_DRIVERS);
+    }
+    if (driverIds.includes(owner)) {
+      throw new BadRequestException(CANNOT_INVITE_SELF);
+    }
+    if (maxAccepted !== undefined && maxAccepted > driverIds.length) {
+      throw new BadRequestException(MAX_ACCEPTED_TOO_HIGH);
     }
 
-    if (invitation.status !== DriverInvitationStatus.SENT) {
-      throw new ConflictException(
-        `Driver invitation already ${invitation.status}`,
+    await this.assertDriversExist(driverIds);
+
+    const car = await this.carsService.findById(carId);
+
+    if (toIdString(car.owner) !== owner) {
+      throw new ForbiddenException(ONLY_MAIN_OWNER_CAN_INVITE);
+    }
+
+    const onCar = new Set((car.drivers ?? []).map(toIdString));
+    const alreadyOnCar = driverIds.filter((driverId) => onCar.has(driverId));
+    if (alreadyOnCar.length > 0) {
+      throw driversConflict(
+        single ? DRIVER_ALREADY_ON_CAR : DRIVERS_ALREADY_ON_CAR,
+        alreadyOnCar,
       );
     }
 
-    return invitation;
+    const pending = await this.driverInvitationsRepository.findPendingDriverIds(
+      owner,
+      carId,
+      driverIds,
+    );
+    if (pending.length > 0) {
+      throw driversConflict(
+        single ? INVITATION_ALREADY_PENDING : INVITATIONS_ALREADY_PENDING,
+        pending.map(toIdString),
+      );
+    }
+
+    try {
+      return await this.driverInvitationsRepository.runInTransaction(
+        async (session) => {
+          const batch =
+            maxAccepted === undefined
+              ? null
+              : await this.driverInvitationsRepository.createBatch(
+                  owner,
+                  carId,
+                  maxAccepted,
+                  session,
+                );
+          const invitations = await this.driverInvitationsRepository.createMany(
+            owner,
+            carId,
+            driverIds,
+            batch?._id,
+            session,
+          );
+          return { batch, invitations };
+        },
+      );
+    } catch (error) {
+      // Lost a race with a concurrent invite: one-pending-invitation index.
+      if (isDuplicateKeyError(error)) {
+        throw new ConflictException(
+          single ? INVITATION_ALREADY_PENDING : INVITATIONS_ALREADY_PENDING,
+        );
+      }
+      throw error;
+    }
+  }
+
+  private async assertDriversExist(driverIds: string[]): Promise<void> {
+    const results = await Promise.all(
+      driverIds.map((driverId) => this.usersService.exists(driverId)),
+    );
+    const missing = driverIds.filter((_, index) => !results[index]);
+
+    if (missing.length > 0) {
+      throw new NotFoundException({
+        message: driverIds.length === 1 ? DRIVER_NOT_FOUND : DRIVERS_NOT_FOUND,
+        error: 'Not Found',
+        data: { driverIds: missing },
+      });
+    }
+  }
+
+  /**
+   * A transition matched nothing: 404 when the invitation is missing or the
+   * user is not its `party` (same answer, so ids are not probeable), 410 when
+   * it expired, otherwise 409.
+   */
+  private async throwNotTransitioned(
+    id: string,
+    party: InvitationParty,
+    userId: string,
+  ): Promise<never> {
+    const invitation = await this.driverInvitationsRepository.findById(id);
+
+    if (!invitation || toIdString(invitation[party]) !== normalizeId(userId)) {
+      throw new NotFoundException(INVITATION_NOT_FOUND);
+    }
+
+    if (invitation.status === DriverInvitationStatus.EXPIRED) {
+      throw new GoneException(INVITATION_EXPIRED);
+    }
+
+    throw new ConflictException(
+      `Driver invitation already ${invitation.status}`,
+    );
   }
 }

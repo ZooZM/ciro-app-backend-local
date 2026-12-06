@@ -7,6 +7,8 @@ export interface DriverInvitationResponseDto {
   driverId: string;
   carId: string;
   status: DriverInvitationStatus;
+  /** The batch it was sent in, when that batch has a `maxAccepted` limit. */
+  batchId: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -16,4 +18,11 @@ export interface PopulatedDriverInvitationResponseDto extends Omit<
   'carId'
 > {
   car: CarSummaryResponseDto;
+}
+
+export interface DriverInvitationBatchResponseDto {
+  /** Null when no limit was given: the invitations are independent. */
+  batchId: string | null;
+  maxAccepted: number | null;
+  invitations: DriverInvitationResponseDto[];
 }

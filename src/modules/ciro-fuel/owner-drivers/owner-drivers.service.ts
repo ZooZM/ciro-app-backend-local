@@ -4,13 +4,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Types } from 'mongoose';
 import { UsersService } from '../../users/users.service';
 import { isDuplicateKeyError } from '../../wallet/ledger.errors';
-import { toIdString } from '../mapper.utils';
+import { normalizeId, toIdString } from '../mapper.utils';
 import { CreateOwnerDriversDto } from './dto/create-owner-drivers.dto';
 import { OwnerDriversRepository } from './owner-drivers.repository';
-import { OwnerDriversDocument } from './schemas/owner-drivers.schema';
+import {
+  OwnerDriversDocument,
+  OwnerDriversLean,
+} from './schemas/owner-drivers.schema';
+import { CursorQuery, Page } from '../common/pagination';
 
 export const OWNER_DRIVERS_NOT_FOUND = 'Owner drivers not found';
 export const OWNER_DRIVERS_ALREADY_EXIST =
@@ -19,11 +22,6 @@ export const OWNER_CANNOT_BE_DRIVER =
   'Owner cannot be one of their own drivers';
 export const DUPLICATE_DRIVERS = 'Drivers must not contain duplicates';
 export const DRIVER_NOT_ASSIGNED = 'Driver is not assigned to this owner';
-
-/** Lower-cases hex ids so equal ids compare equal as strings. */
-function normalizeId(id: string): string {
-  return new Types.ObjectId(id).toHexString();
-}
 
 @Injectable()
 export class OwnerDriversService {
@@ -63,11 +61,11 @@ export class OwnerDriversService {
     }
   }
 
-  findAll(): Promise<OwnerDriversDocument[]> {
-    return this.ownerDriversRepository.findAll();
+  findPage(query: CursorQuery): Promise<Page<OwnerDriversLean>> {
+    return this.ownerDriversRepository.findPage(query);
   }
 
-  async findOne(id: string): Promise<OwnerDriversDocument> {
+  async findOne(id: string): Promise<OwnerDriversLean> {
     const ownerDrivers = await this.ownerDriversRepository.findById(id);
 
     if (!ownerDrivers) {
@@ -77,7 +75,7 @@ export class OwnerDriversService {
     return ownerDrivers;
   }
 
-  async findByOwnerId(ownerId: string): Promise<OwnerDriversDocument> {
+  async findByOwnerId(ownerId: string): Promise<OwnerDriversLean> {
     const ownerDrivers =
       await this.ownerDriversRepository.findByOwnerId(ownerId);
 
@@ -95,7 +93,7 @@ export class OwnerDriversService {
   async addDriver(
     ownerId: string,
     driverId: string,
-  ): Promise<OwnerDriversDocument> {
+  ): Promise<OwnerDriversLean> {
     const owner = normalizeId(ownerId);
     const driver = normalizeId(driverId);
 
@@ -118,7 +116,8 @@ export class OwnerDriversService {
 
   /** Ids of the owners whose lists include this driver. */
   async findOwnerIds(driverId: string): Promise<string[]> {
-    const lists = await this.ownerDriversRepository.findAllByDriverId(driverId);
+    const lists =
+      await this.ownerDriversRepository.findOwnersByDriverId(driverId);
     return lists.map((list) => toIdString(list.owner));
   }
 
@@ -129,7 +128,7 @@ export class OwnerDriversService {
   async removeDriver(
     ownerId: string,
     driverId: string,
-  ): Promise<OwnerDriversDocument> {
+  ): Promise<OwnerDriversLean> {
     const owner = normalizeId(ownerId);
     const driver = normalizeId(driverId);
     const ownerDrivers = await this.findByOwnerId(owner);
@@ -160,7 +159,7 @@ export class OwnerDriversService {
   }
 
   /** Deletes a whole list and takes its drivers off the owner's cars. */
-  async remove(id: string): Promise<OwnerDriversDocument> {
+  async remove(id: string): Promise<OwnerDriversLean> {
     return this.ownerDriversRepository.runInTransaction(async (session) => {
       const ownerDrivers = await this.ownerDriversRepository.delete(
         id,

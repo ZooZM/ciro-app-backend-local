@@ -11,7 +11,7 @@ describe('OwnerDriversController', () => {
   let controller: OwnerDriversController;
   let ownerDriversService: {
     create: jest.Mock;
-    findAll: jest.Mock;
+    findPage: jest.Mock;
     findOne: jest.Mock;
     findByOwnerId: jest.Mock;
     addDriver: jest.Mock;
@@ -43,7 +43,9 @@ describe('OwnerDriversController', () => {
   beforeEach(async () => {
     ownerDriversService = {
       create: jest.fn().mockResolvedValue(ownerDrivers),
-      findAll: jest.fn().mockResolvedValue([ownerDrivers]),
+      findPage: jest
+        .fn()
+        .mockResolvedValue({ items: [ownerDrivers], nextCursor: 'next' }),
       findOne: jest.fn().mockResolvedValue(ownerDrivers),
       findByOwnerId: jest.fn().mockResolvedValue(ownerDrivers),
       addDriver: jest.fn().mockResolvedValue(ownerDrivers),
@@ -83,8 +85,14 @@ describe('OwnerDriversController', () => {
     expect(ownerDriversService.create).toHaveBeenCalledWith(createDto);
   });
 
-  it('lists all', async () => {
-    await expect(controller.findAll()).resolves.toEqual([expectedResponse]);
+  it('lists a page', async () => {
+    const query = { limit: 10 };
+
+    await expect(controller.findAll(query)).resolves.toEqual({
+      items: [expectedResponse],
+      nextCursor: 'next',
+    });
+    expect(ownerDriversService.findPage).toHaveBeenCalledWith(query);
   });
 
   it('gets by owner id', async () => {

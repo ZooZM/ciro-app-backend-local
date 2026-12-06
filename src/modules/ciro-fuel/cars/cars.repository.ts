@@ -5,7 +5,15 @@ import { ClientSession, Model, Types } from 'mongoose';
 import { CreateCarDto } from './dto/create-car.dto';
 import { UpdateCarDto } from './dto/update-car.dto';
 import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
+import { CursorQuery, Page, paginate } from '../common/pagination';
 
+/** `image` is the model's shared image, resolved by CarsService. */
+type WithImage<T> = T & { image?: string };
+
+/**
+ * Writes can throw a MongoDB duplicate-key error (unique `licensePlate`,
+ * `nfcId`, `gpsId`); CarsService turns it into a 409.
+ */
 @Injectable()
 export class CarsRepository {
   constructor(
@@ -13,7 +21,7 @@ export class CarsRepository {
   ) {}
 
   async create(
-    createCarDto: CreateCarDto,
+    createCarDto: CreateCarDto & { image: string },
     session?: ClientSession,
   ): Promise<Car> {
     const owner = new Types.ObjectId(createCarDto.owner);
@@ -28,7 +36,7 @@ export class CarsRepository {
   async updateOwned(
     id: string,
     ownerId: string,
-    updateCarDto: UpdateCarDto,
+    updateCarDto: WithImage<UpdateCarDto>,
   ): Promise<Car | null> {
     return this.carsModel.findOneAndUpdate(
       { _id: new Types.ObjectId(id), owner: new Types.ObjectId(ownerId) },
@@ -45,15 +53,28 @@ export class CarsRepository {
     return this.carsModel.findOne({ nfcId, isActive: true }).lean().exec();
   }
 
-  async findAllByOwnerId(id: string): Promise<CarLean[]> {
-    return this.carsModel.find({ owner: id }).lean().exec();
+  /** Index: `{ owner: 1, createdAt: -1, _id: -1 }`. */
+  findPageByOwnerId(
+    ownerId: string,
+    query: CursorQuery,
+  ): Promise<Page<CarLean>> {
+    return paginate<CarDocument, CarLean>(
+      this.carsModel,
+      { owner: new Types.ObjectId(ownerId) },
+      query,
+    );
   }
 
-  async findAllByDriverId(driverId: string): Promise<CarLean[]> {
-    return this.carsModel
-      .find({ drivers: new Types.ObjectId(driverId) })
-      .lean()
-      .exec();
+  /** Index: `{ drivers: 1, createdAt: -1, _id: -1 }` (multikey). */
+  findPageByDriverId(
+    driverId: string,
+    query: CursorQuery,
+  ): Promise<Page<CarLean>> {
+    return paginate<CarDocument, CarLean>(
+      this.carsModel,
+      { drivers: new Types.ObjectId(driverId) },
+      query,
+    );
   }
 
   async removeDriver(
@@ -66,10 +87,6 @@ export class CarsRepository {
       { $pull: { drivers: new Types.ObjectId(driverId) } },
       { returnDocument: 'after' },
     );
-  }
-
-  async exists(id: string): Promise<{ _id: Types.ObjectId } | null> {
-    return this.carsModel.exists({ _id: id });
   }
 
   async remove(id: string, session?: ClientSession): Promise<Car | null> {
@@ -91,7 +108,7 @@ export class CarsRepository {
 
   async adminUpdate(
     id: string,
-    adminUpdateCarDto: AdminUpdateCarDto,
+    adminUpdateCarDto: WithImage<AdminUpdateCarDto>,
   ): Promise<Car | null> {
     return this.carsModel.findByIdAndUpdate(id, adminUpdateCarDto, {
       runValidators: true,

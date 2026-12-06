@@ -1,148 +1,208 @@
 import { ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
-import { Types } from 'mongoose';
-import { toCents } from '../payment-verifications/utils/money.util';
+import { toIdString } from '../mapper.utils';
 import { CiroFuelTransactionsRepository } from './ciro-fuel-transactions.repository';
 import {
   CiroFuelPaymentWalletService,
-  InsufficientFuelWalletBalanceException,
+  FuelPaymentHold,
+  FuelPaymentRejectedException,
 } from './ciro-fuel-payment-wallet.service';
 import { CIRO_FUEL_TRANSFER_PROVIDER } from './payment-transfer.provider';
-import type { CiroFuelTransferProvider } from './payment-transfer.provider';
-import { CIRO_FUEL_PAYMENT_PROCESSING_LEASE_MS } from './ciro-fuel-payment.constants';
-
-function referenceId(value: unknown): string {
-  if (value instanceof Types.ObjectId) return value.toHexString();
-  if (
-    value &&
-    typeof value === 'object' &&
-    '_id' in value &&
-    value._id instanceof Types.ObjectId
-  ) {
-    return value._id.toHexString();
-  }
-  throw new TypeError('Expected a user ObjectId reference');
-}
+import type {
+  CiroFuelTransferProvider,
+  CiroFuelTransferResult,
+} from './payment-transfer.provider';
+import { CIRO_FUEL_PAYMENT_CONFIG } from './ciro-fuel-payment.constants';
+import type { CiroFuelPaymentConfig } from './ciro-fuel-payment.constants';
+import { PaymentFailureReason } from './enum/payment-failure-reason.enum';
 
 @Injectable()
 export class CiroFuelPaymentsService {
   private readonly logger = new Logger(CiroFuelPaymentsService.name);
 
   constructor(
-    private readonly ciroFuelransactionsRepository: CiroFuelTransactionsRepository,
+    private readonly ciroFuelTransactionsRepository: CiroFuelTransactionsRepository,
     private readonly paymentWallet: CiroFuelPaymentWalletService,
     @Inject(CIRO_FUEL_TRANSFER_PROVIDER)
     private readonly transferProvider: CiroFuelTransferProvider,
+    @Inject(CIRO_FUEL_PAYMENT_CONFIG)
+    private readonly config: CiroFuelPaymentConfig,
   ) {}
 
   /**
-   * Claims an eligible transaction, reserves the owner's funds, and performs
-   * the transfer before settling the reservation. Failures are either marked
-   * terminal or returned to pending so the queue can retry safely.
+   * Claims an eligible transaction, holds the owner's funds, transfers, then
+   * settles. Every state change is fenced on the claimed attempt, so a worker
+   * whose lease was taken over cannot overwrite the new owner. Failures are
+   * either terminal (FAILED with a reason) or returned to pending for retry.
    */
   async processPendingTransaction(transactionId: string): Promise<void> {
     const transaction =
-      await this.ciroFuelransactionsRepository.claimForPayment(
+      await this.ciroFuelTransactionsRepository.claimForPayment(
         transactionId,
-        new Date(Date.now() - CIRO_FUEL_PAYMENT_PROCESSING_LEASE_MS),
+        new Date(Date.now() - this.config.processingLeaseMs),
       );
     // Duplicate jobs are expected; only an eligible transaction is processed.
     if (!transaction) return;
 
-    // Wallets and the transfer provider use integer minor currency units.
-    const amountMinor = toCents(transaction.amountPaid);
-    if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
-      await this.ciroFuelransactionsRepository.markPaymentFailed(transactionId);
-      this.logger.error(
-        `Transaction ${transactionId} has an invalid payment amount`,
+    const attempt = transaction.paymentAttempt;
+    const amountHalalas = transaction.amountHalalas;
+    // The wallet is charged to the car owner, who can differ from the driver.
+    const ownerId = toIdString(transaction.owner);
+
+    if (!Number.isSafeInteger(amountHalalas) || amountHalalas <= 0) {
+      await this.fail(
+        transactionId,
+        attempt,
+        PaymentFailureReason.INVALID_AMOUNT,
       );
       return;
     }
 
-    // The wallet is charged to the car owner, who can differ from the driver.
-    const ownerId = referenceId(transaction.owner);
-    let hold: { attempt: number };
+    // Past the cap, give up, unless the station was already paid: then the
+    // payment must still settle.
+    if (
+      !transaction.transferSucceededAt &&
+      attempt > this.config.maxPaymentAttempts
+    ) {
+      await this.withReturnOnError(transactionId, attempt, () =>
+        this.paymentWallet.releaseActiveHold(
+          ownerId,
+          transactionId,
+          amountHalalas,
+          attempt,
+        ),
+      );
+      await this.fail(
+        transactionId,
+        attempt,
+        PaymentFailureReason.MAX_ATTEMPTS,
+      );
+      return;
+    }
+
+    let hold: FuelPaymentHold;
     try {
       hold = await this.paymentWallet.reservePayment(
         ownerId,
         transactionId,
-        amountMinor,
-        transaction.paymentAttempt,
+        amountHalalas,
+        attempt,
       );
     } catch (error) {
-      if (error instanceof InsufficientFuelWalletBalanceException) {
-        // Insufficient funds is a terminal business outcome, not a retryable error.
-        await this.ciroFuelransactionsRepository.markPaymentFailed(
-          transactionId,
-        );
+      // No hold was created, so failing leaves nothing behind.
+      if (error instanceof FuelPaymentRejectedException) {
+        await this.fail(transactionId, attempt, error.reason);
         return;
       }
       // Let BullMQ retry unexpected failures after making the transaction claimable.
-      await this.ciroFuelransactionsRepository.returnPaymentToPending(
+      await this.ciroFuelTransactionsRepository.returnPaymentToPending(
         transactionId,
+        attempt,
       );
       throw error;
     }
 
-    // A recorded success lets retries continue to wallet settlement without
-    // repeating the external transfer. The ledger debit has already posted
-    // against the clearing account, so settlement verifies the active hold.
+    // A recorded success lets retries go straight to settlement without
+    // repeating the external transfer.
     if (!transaction.transferSucceededAt) {
-      let transfer: Awaited<ReturnType<CiroFuelTransferProvider['transfer']>>;
+      let transfer: CiroFuelTransferResult;
       try {
         transfer = await this.transferProvider.transfer({
-          sourceCardReference: 'bank_card1',
-          destinationCardReference: 'bank_card2',
-          amountMinor,
+          ownerId,
+          stationId: toIdString(transaction.station),
+          amountMinor: amountHalalas,
           currency: 'SAR',
           idempotencyKey: transactionId,
         });
       } catch (error) {
-        await this.paymentWallet.releasePayment(
-          ownerId,
-          transactionId,
-          amountMinor,
-          hold.attempt,
-        );
-        await this.ciroFuelransactionsRepository.returnPaymentToPending(
-          transactionId,
-        );
+        try {
+          await this.paymentWallet.releasePayment(
+            ownerId,
+            transactionId,
+            amountHalalas,
+            hold.attempt,
+          );
+        } finally {
+          await this.ciroFuelTransactionsRepository.returnPaymentToPending(
+            transactionId,
+            attempt,
+          );
+        }
         throw error;
       }
 
-      // Persist transfer success before settlement so a later retry can skip
-      // the transfer and finish settling the already-reserved funds.
+      // Recorded before settlement, so a later attempt skips the transfer.
       const marked =
-        await this.ciroFuelransactionsRepository.markTransferSucceeded(
+        await this.ciroFuelTransactionsRepository.markTransferSucceeded(
           transactionId,
+          attempt,
           transfer.providerReference,
         );
       if (!marked) {
-        await this.ciroFuelransactionsRepository.returnPaymentToPending(
-          transactionId,
-        );
+        // Another worker took over the claim. Its attempt reuses this hold
+        // and repeats the transfer under the same idempotency key.
         throw new ConflictException(
-          'Transaction changed while recording transfer success',
+          'Lost the payment claim while recording transfer success',
         );
       }
     }
 
-    await this.paymentWallet.settlePayment(
-      ownerId,
-      transactionId,
-      amountMinor,
-      hold.attempt,
-    );
-    await this.markCompleted(transactionId);
+    // Returned to pending on failure, so recovery does not wait for the lease.
+    await this.withReturnOnError(transactionId, attempt, async () => {
+      await this.paymentWallet.settlePayment(
+        ownerId,
+        transactionId,
+        amountHalalas,
+        hold.attempt,
+      );
+      await this.markCompleted(transactionId, attempt);
+    });
   }
 
-  private async markCompleted(transactionId: string): Promise<void> {
-    const completed =
-      await this.ciroFuelransactionsRepository.markPaymentCompleted(
+  private async withReturnOnError<T>(
+    transactionId: string,
+    attempt: number,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await fn();
+    } catch (error) {
+      await this.ciroFuelTransactionsRepository.returnPaymentToPending(
         transactionId,
+        attempt,
+      );
+      throw error;
+    }
+  }
+
+  private async fail(
+    transactionId: string,
+    attempt: number,
+    reason: PaymentFailureReason,
+  ): Promise<void> {
+    await this.ciroFuelTransactionsRepository.markPaymentFailed(
+      transactionId,
+      attempt,
+      reason,
+    );
+    const log =
+      reason === PaymentFailureReason.INSUFFICIENT_BALANCE ? 'warn' : 'error';
+    this.logger[log](
+      `Fuel transaction ${transactionId} failed on attempt ${attempt}: ${reason}`,
+    );
+  }
+
+  private async markCompleted(
+    transactionId: string,
+    attempt: number,
+  ): Promise<void> {
+    const completed =
+      await this.ciroFuelTransactionsRepository.markPaymentCompleted(
+        transactionId,
+        attempt,
       );
     if (!completed) {
       throw new ConflictException(
-        'Transaction changed while recording payment completion',
+        'Lost the payment claim while recording payment completion',
       );
     }
   }

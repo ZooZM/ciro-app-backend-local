@@ -68,3 +68,5 @@ export class Station {
 export const StationSchema = SchemaFactory.createForClass(Station);
 
 StationSchema.index({ name: 1, address: 1 }, { unique: true });
+// Paginated active-station list, newest first.
+StationSchema.index({ isActive: 1, createdAt: -1, _id: -1 });

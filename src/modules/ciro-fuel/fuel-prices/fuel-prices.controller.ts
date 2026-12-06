@@ -20,6 +20,6 @@ export class FuelPricesController {
   @Put()
   async updateFuelPrices(@Body() updateData: UpdateFuelPricesDto) {
     const fuelPrices = await this.fuelPricesService.update(updateData);
-    return fuelPrices ? FuelPricesMapper.toResponseDto(fuelPrices) : null;
+    return FuelPricesMapper.toResponseDto(fuelPrices);
   }
 }

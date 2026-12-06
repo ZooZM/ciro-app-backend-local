@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
 import { BullModule } from '@nestjs/bullmq';
 import { CiroFuelTransactionsService } from './ciro-fuel-transactions.service';
@@ -10,23 +11,32 @@ import {
 import { CiroFuelTransactionsRepository } from './ciro-fuel-transactions.repository';
 import { TransactionsModule } from '../../transactions/transactions.module';
 import { WalletModule } from '../../wallet/wallet.module';
-import { CIRO_FUEL_PAYMENT_QUEUE } from './ciro-fuel-payment.constants';
+import {
+  CIRO_FUEL_PAYMENT_CONFIG,
+  CIRO_FUEL_PAYMENT_QUEUE,
+  readPaymentConfig,
+} from './ciro-fuel-payment.constants';
 import { CiroFuelPaymentsService } from './ciro-fuel-payments.service';
 import { CiroFuelPaymentWalletService } from './ciro-fuel-payment-wallet.service';
 import { CiroFuelPaymentsProcessor } from './ciro-fuel-payments.processor';
-import { CIRO_FUEL_TRANSFER_PROVIDER } from './payment-transfer.provider';
-import { MockCardTransferProvider } from './mock-card-transfer.provider';
+import { ciroFuelTransferProvider } from './mock-card-transfer.provider';
+import {
+  PaymentVerification,
+  PaymentVerificationSchema,
+} from '../payment-verifications/schemas/payment-verification.schema';
 
 @Module({
   imports: [
     TransactionsModule,
     WalletModule,
     BullModule.registerQueue({ name: CIRO_FUEL_PAYMENT_QUEUE }),
+    // PaymentVerification is registered directly, read-only, for the sweep
+    // that finds accepted verifications without a transaction.
+    // PaymentVerificationsModule imports this module, so importing it back
+    // would be a cycle.
     MongooseModule.forFeature([
-      {
-        name: CiroFuelTransaction.name,
-        schema: CiroFuelTransactionSchema,
-      },
+      { name: CiroFuelTransaction.name, schema: CiroFuelTransactionSchema },
+      { name: PaymentVerification.name, schema: PaymentVerificationSchema },
     ]),
   ],
   controllers: [CiroFuelTransactionsController],
@@ -36,9 +46,11 @@ import { MockCardTransferProvider } from './mock-card-transfer.provider';
     CiroFuelPaymentWalletService,
     CiroFuelPaymentsService,
     CiroFuelPaymentsProcessor,
+    ciroFuelTransferProvider,
     {
-      provide: CIRO_FUEL_TRANSFER_PROVIDER,
-      useClass: MockCardTransferProvider,
+      provide: CIRO_FUEL_PAYMENT_CONFIG,
+      inject: [ConfigService],
+      useFactory: readPaymentConfig,
     },
   ],
   exports: [CiroFuelTransactionsService],

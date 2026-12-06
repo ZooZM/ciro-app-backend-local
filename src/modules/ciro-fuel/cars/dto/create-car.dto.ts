@@ -6,29 +6,35 @@ import {
   IsNotEmpty,
   IsNumber,
   IsOptional,
+  IsPositive,
   IsString,
   Matches,
+  Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { VehicleCategory } from '../enum/vehicle-category.enum';
 import { FuelTypes } from '../../fuel-prices/enum/fuel-types-enum';
+import {
+  CAR_TEXT_MAX_LENGTH,
+  MAX_LIFETIME_KILOMETERS,
+  MAX_TANK_CAPACITY_LITERS,
+} from '../consts/car.constants';
 
-// Latin letters, e.g. "ABC 1234", "ABC1234", "A B C 123"
-// const KSA_PLATE_LATIN = /^[ABJDRSXTEGKLZNHUV]{3}\d{1,4}$/;
-
-// Arabic letters, e.g. "أ ب ج 1234" (Arabic-Indic digits allowed)
-// const KSA_PLATE_ARABIC = /^[أابحدرسصطعقكلمنهوىي]{3}[0-9٠-٩]{1,4}$/;
-
+// Latin letters + 1-4 digits ("ABC1234"), or Arabic letters + Western or
+// Arabic-Indic digits ("أبج1234"). Spaces are stripped before matching.
 const KSA_PLATE =
   /^(?:[ABJDRSXTEGKLZNHUV]{3}\d{1,4}|[أابحدرسصطعقكلمنهوىي]{3}[0-9٠-٩]{1,4})$/;
 
 export class CreateCarDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(CAR_TEXT_MAX_LENGTH)
   model: string;
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(CAR_TEXT_MAX_LENGTH)
   brand: string;
 
   @Transform(({ value }: { value: unknown }) =>
@@ -42,18 +48,17 @@ export class CreateCarDto {
   licensePlate: string;
 
   @IsEnum(VehicleCategory)
-  vehicleCategory: string;
+  vehicleCategory: VehicleCategory;
 
   @IsEnum(FuelTypes)
   fuelType: FuelTypes;
 
   @IsNumber()
   @Min(0)
+  @Max(MAX_LIFETIME_KILOMETERS)
   lifeTimeKilometers: number;
 
-  @IsString()
-  @IsNotEmpty()
-  image: string;
+  // No `image`: the car gets its model's shared image (CarModelImagesService).
 
   @IsBoolean()
   @IsOptional()
@@ -64,5 +69,7 @@ export class CreateCarDto {
   owner: string;
 
   @IsNumber()
+  @IsPositive()
+  @Max(MAX_TANK_CAPACITY_LITERS)
   tankCapacity: number;
 }

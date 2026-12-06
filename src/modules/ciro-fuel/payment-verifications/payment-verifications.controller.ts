@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   Post,
+  Query,
   Request,
   Res,
   StreamableFile,
@@ -16,13 +17,18 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
-import { createReadStream, mkdirSync } from 'fs';
+import { createReadStream } from 'fs';
 import { randomUUID } from 'crypto';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { CreatePaymentVerificationDto } from './dto/create-payment-verification.dto';
 import { CreatePumpReadingDto } from './dto/create-pump-reading.dto';
 import { CreateDashboardAfterDto } from './dto/create-dashboard-after.dto';
+import {
+  ApproveManualReviewDto,
+  RejectManualReviewDto,
+  RequestManualReviewDto,
+} from './dto/manual-review.dto';
 import { PaymentVerificationStatus } from './enum/payment-verification-status.enum';
 import {
   PaymentVerificationStageGuard,
@@ -31,15 +37,19 @@ import {
 import { UploadCleanupInterceptor } from './interceptors/upload-cleanup.interceptor';
 import {
   IMAGE_EXTENSIONS,
+  MAX_IMAGE_BYTES,
   PAYMENT_VERIFICATION_UPLOAD_DIR,
 } from './consts/payment-verification.constants';
 import { PaymentVerificationsService } from './payment-verifications.service';
 import { PaymentVerificationMapper } from './mapper/payment-verification.mapper';
+import type { AuthedRequest } from '../common/authed-request';
+import { CursorQueryDto, mapPage } from '../common/pagination';
+import { ParseObjectIdPipe } from '../pipes/parse-object-id.pipe';
 
 const PAYMENT_VERIFICATION_IMAGE_INTERCEPTOR = FileInterceptor('file', {
   storage: diskStorage({
+    // PaymentVerificationsService creates the directory at boot.
     destination: (_req, _file, cb) => {
-      mkdirSync(PAYMENT_VERIFICATION_UPLOAD_DIR, { recursive: true });
       cb(null, PAYMENT_VERIFICATION_UPLOAD_DIR);
     },
     // fileFilter has already rejected unsupported types by this point.
@@ -47,9 +57,9 @@ const PAYMENT_VERIFICATION_IMAGE_INTERCEPTOR = FileInterceptor('file', {
       cb(null, `${randomUUID()}${IMAGE_EXTENSIONS[file.mimetype]}`);
     },
   }),
-  limits: { fileSize: 20 * 1024 * 1024 },
+  limits: { files: 1, fields: 10, fileSize: MAX_IMAGE_BYTES },
   fileFilter: (_req, file, cb) => {
-    if (IMAGE_EXTENSIONS[file.mimetype]) {
+    if (Object.hasOwn(IMAGE_EXTENSIONS, file.mimetype)) {
       cb(null, true);
     } else {
       cb(
@@ -60,20 +70,16 @@ const PAYMENT_VERIFICATION_IMAGE_INTERCEPTOR = FileInterceptor('file', {
   },
 });
 
-interface AuthenticatedRequest {
-  user: { userId: string };
-}
-
 @UseGuards(JwtAuthGuard)
 @Controller('payment-verification')
-export class paymentVerificationsController {
+export class PaymentVerificationsController {
   constructor(
     private readonly paymentVerificationsService: PaymentVerificationsService,
   ) {}
 
   @Post()
   async start(
-    @Request() req: AuthenticatedRequest,
+    @Request() req: AuthedRequest,
     @Body() dto: CreatePaymentVerificationDto,
   ) {
     return this.paymentVerificationsService
@@ -81,8 +87,53 @@ export class paymentVerificationsController {
       .then(PaymentVerificationMapper.toResponseDto);
   }
 
+  /** The caller's verifications as a driver, newest first. */
+  @Get('me')
+  async findMine(
+    @Request() req: AuthedRequest,
+    @Query() query: CursorQueryDto,
+  ) {
+    const page = await this.paymentVerificationsService.findPageForDriver(
+      req.user.userId,
+      query,
+    );
+    return mapPage(page, (verification) =>
+      PaymentVerificationMapper.toResponseDto(verification),
+    );
+  }
+
+  /** Car owner: manual reviews still waiting for a decision, newest first. */
+  @Get('owner/reviews')
+  async findOwnerReviews(
+    @Request() req: AuthedRequest,
+    @Query() query: CursorQueryDto,
+  ) {
+    const page =
+      await this.paymentVerificationsService.findPendingReviewsForOwner(
+        req.user.userId,
+        query,
+      );
+    return mapPage(page, (verification) =>
+      PaymentVerificationMapper.toResponseDto(verification),
+    );
+  }
+
+  /** Car owner: one manual-verification session, pending or decided. */
+  @Get('owner/reviews/:id')
+  async getOwnerReview(
+    @Request() req: AuthedRequest,
+    @Param('id', ParseObjectIdPipe) id: string,
+  ) {
+    return this.paymentVerificationsService
+      .getReviewForOwner(id, req.user.userId)
+      .then(PaymentVerificationMapper.toResponseDto);
+  }
+
   @Get(':id')
-  async get(@Request() req: AuthenticatedRequest, @Param('id') id: string) {
+  async get(
+    @Request() req: AuthedRequest,
+    @Param('id', ParseObjectIdPipe) id: string,
+  ) {
     const verification = await this.paymentVerificationsService.get(
       id,
       req.user.userId,
@@ -92,8 +143,8 @@ export class paymentVerificationsController {
 
   @Get(':id/images/:type')
   async getImage(
-    @Request() req: AuthenticatedRequest,
-    @Param('id') id: string,
+    @Request() req: AuthedRequest,
+    @Param('id', ParseObjectIdPipe) id: string,
     @Param('type') type: string,
     @Res({ passthrough: true }) res: Response,
   ) {
@@ -124,8 +175,8 @@ export class paymentVerificationsController {
     PAYMENT_VERIFICATION_IMAGE_INTERCEPTOR,
   )
   async uploadDashboardBefore(
-    @Request() req: AuthenticatedRequest,
-    @Param('id') id: string,
+    @Request() req: AuthedRequest,
+    @Param('id', ParseObjectIdPipe) id: string,
     @UploadedFile() file?: Express.Multer.File,
   ) {
     return this.paymentVerificationsService
@@ -142,8 +193,8 @@ export class paymentVerificationsController {
     PAYMENT_VERIFICATION_IMAGE_INTERCEPTOR,
   )
   async uploadPumpReading(
-    @Request() req: AuthenticatedRequest,
-    @Param('id') id: string,
+    @Request() req: AuthedRequest,
+    @Param('id', ParseObjectIdPipe) id: string,
     @Body() dto: CreatePumpReadingDto,
     @UploadedFile() file?: Express.Multer.File,
   ) {
@@ -161,8 +212,8 @@ export class paymentVerificationsController {
     PAYMENT_VERIFICATION_IMAGE_INTERCEPTOR,
   )
   async uploadDashboardAfter(
-    @Request() req: AuthenticatedRequest,
-    @Param('id') id: string,
+    @Request() req: AuthedRequest,
+    @Param('id', ParseObjectIdPipe) id: string,
     @Body() dto: CreateDashboardAfterDto,
     @UploadedFile() file?: Express.Multer.File,
   ) {
@@ -174,11 +225,54 @@ export class paymentVerificationsController {
   @Post(':id/complete')
   @HttpCode(HttpStatus.OK)
   async complete(
-    @Request() req: AuthenticatedRequest,
-    @Param('id') id: string,
+    @Request() req: AuthedRequest,
+    @Param('id', ParseObjectIdPipe) id: string,
   ) {
     return this.paymentVerificationsService
       .complete(id, req.user.userId)
+      .then(PaymentVerificationMapper.toResponseDto);
+  }
+
+  /**
+   * Driver: the readings cannot be taken from the photos. The remaining photo
+   * steps take photos without readings; `complete` sends them to the owner.
+   * No stage guard: any driver step is allowed, checked atomically.
+   */
+  @Post(':id/manual-review')
+  @HttpCode(HttpStatus.OK)
+  async requestManualReview(
+    @Request() req: AuthedRequest,
+    @Param('id', ParseObjectIdPipe) id: string,
+    @Body() dto: RequestManualReviewDto,
+  ) {
+    return this.paymentVerificationsService
+      .requestManualReview(id, req.user.userId, dto)
+      .then(PaymentVerificationMapper.toResponseDto);
+  }
+
+  /** Car owner: approve with the liters read from the pump photo. */
+  @Post(':id/manual-review/approve')
+  @HttpCode(HttpStatus.OK)
+  async approveManualReview(
+    @Request() req: AuthedRequest,
+    @Param('id', ParseObjectIdPipe) id: string,
+    @Body() dto: ApproveManualReviewDto,
+  ) {
+    return this.paymentVerificationsService
+      .approveManualReview(id, req.user.userId, dto)
+      .then(PaymentVerificationMapper.toResponseDto);
+  }
+
+  /** Car owner: reject; nothing is charged. */
+  @Post(':id/manual-review/reject')
+  @HttpCode(HttpStatus.OK)
+  async rejectManualReview(
+    @Request() req: AuthedRequest,
+    @Param('id', ParseObjectIdPipe) id: string,
+    @Body() dto: RejectManualReviewDto,
+  ) {
+    return this.paymentVerificationsService
+      .rejectManualReview(id, req.user.userId, dto)
       .then(PaymentVerificationMapper.toResponseDto);
   }
 }

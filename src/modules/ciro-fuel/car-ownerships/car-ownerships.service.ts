@@ -1,6 +1,5 @@
 import {
   ConflictException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -12,13 +11,26 @@ import { CarOwnershipsRepository } from './car-ownerships.repository';
 import { UsersService } from '../../users/users.service';
 import {
   CarOwnership,
+  CarOwnershipLean,
   DEFAULT_OWNERSHIP_CATEGORY,
 } from './schema/car-ownership.schema';
+import { CursorQuery, Page } from '../common/pagination';
+import { rethrowDuplicateKey } from '../common/errors';
+import { CAR_NOT_FOUND } from '../cars/consts/car.constants';
+import {
+  LAST_OWNERSHIP_PROTECTED,
+  MAIN_OWNERSHIP_PROTECTED,
+  OWNER_NOT_FOUND,
+  OWNERSHIP_ALREADY_EXISTS,
+  OWNERSHIP_NOT_FOUND,
+} from './consts/car-ownership.constants';
+import { CarTransferRequestsRepository } from './transfer-requests/car-transfer-requests.repository';
 
 @Injectable()
 export class CarOwnershipsService {
   constructor(
     private readonly carOwnershipsRepository: CarOwnershipsRepository,
+    private readonly transferRequestsRepository: CarTransferRequestsRepository,
     private readonly usersService: UsersService,
   ) {}
 
@@ -30,7 +42,7 @@ export class CarOwnershipsService {
     );
 
     if (!existingUser) {
-      throw new NotFoundException('Owner not found');
+      throw new NotFoundException(OWNER_NOT_FOUND);
     }
 
     const existingCar = await this.carOwnershipsRepository.carExists(
@@ -38,10 +50,14 @@ export class CarOwnershipsService {
     );
 
     if (!existingCar) {
-      throw new NotFoundException('Car not found');
+      throw new NotFoundException(CAR_NOT_FOUND);
     }
 
-    return this.carOwnershipsRepository.create(createCarOwnershipDto);
+    try {
+      return await this.carOwnershipsRepository.create(createCarOwnershipDto);
+    } catch (error) {
+      rethrowDuplicateKey(error, OWNERSHIP_ALREADY_EXISTS);
+    }
   }
 
   runInTransaction<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
@@ -60,29 +76,33 @@ export class CarOwnershipsService {
     );
   }
 
-  async findAllByOwnerId(ownerId: string): Promise<CarOwnership[]> {
-    return this.carOwnershipsRepository.findAllByOwnerId(ownerId);
+  findPageByOwnerId(
+    ownerId: string,
+    query: CursorQuery,
+  ): Promise<Page<CarOwnershipLean>> {
+    return this.carOwnershipsRepository.findPageByOwnerId(ownerId, query);
   }
 
   hasOwnership(ownerId: string, carId: string): Promise<boolean> {
     return this.carOwnershipsRepository.existsForOwnerAndCar(ownerId, carId);
   }
 
-  async findById(id: string): Promise<CarOwnership> {
+  async findById(id: string): Promise<CarOwnershipLean> {
     const ownership = await this.carOwnershipsRepository.findById(id);
 
     if (!ownership) {
-      throw new NotFoundException('Ownership not found');
+      throw new NotFoundException(OWNERSHIP_NOT_FOUND);
     }
 
     return ownership;
   }
 
+  /** Changes only `category`, so the unique `{ owner, car }` index holds. */
   async updateOwned(
     id: string,
     ownerId: string,
     updateCarOwnershipDto: UpdateCarOwnershipDto,
-  ): Promise<CarOwnership> {
+  ): Promise<CarOwnershipLean> {
     const updatedOwnership = await this.carOwnershipsRepository.updateOwned(
       id,
       ownerId,
@@ -91,13 +111,13 @@ export class CarOwnershipsService {
 
     // Same answer for "missing" and "someone else's", so ids are not probeable.
     if (updatedOwnership === null) {
-      throw new NotFoundException('Ownership not found');
+      throw new NotFoundException(OWNERSHIP_NOT_FOUND);
     }
 
     return updatedOwnership;
   }
 
-  async removeOwned(id: string, ownerId: string): Promise<CarOwnership> {
+  async removeOwned(id: string, ownerId: string): Promise<CarOwnershipLean> {
     return this.runInTransaction(async (session) => {
       const ownership = await this.carOwnershipsRepository.findOwned(
         id,
@@ -108,7 +128,7 @@ export class CarOwnershipsService {
     });
   }
 
-  async remove(id: string): Promise<CarOwnership> {
+  async remove(id: string): Promise<CarOwnershipLean> {
     return this.runInTransaction(async (session) => {
       const ownership = await this.carOwnershipsRepository.findById(
         id,
@@ -118,69 +138,21 @@ export class CarOwnershipsService {
     });
   }
 
-  /** Moves main ownership (`Car.owner`); only the current main owner may. */
-  async transferMainOwnership(
-    carId: string,
-    requesterId: string,
-    newOwnerId: string,
-  ): Promise<CarOwnership> {
-    const currentOwnerId =
-      await this.carOwnershipsRepository.findCarOwnerId(carId);
-
-    // Checked outside the transaction; changeCarOwner re-checks the owner.
-    if (!currentOwnerId) {
-      throw new NotFoundException('Car not found');
-    }
-
-    if (currentOwnerId !== requesterId) {
-      throw new ForbiddenException(
-        'Only the main owner can transfer this car',
-      );
-    }
-
-    const targetOwnerId = newOwnerId.toLowerCase();
-
-    if (targetOwnerId === currentOwnerId) {
-      throw new ConflictException('User is already the main owner');
-    }
-
-    if (!(await this.usersService.exists(targetOwnerId))) {
-      throw new NotFoundException('New owner not found');
-    }
-
-    return this.runInTransaction(async (session) => {
-      const changed = await this.carOwnershipsRepository.changeCarOwner(
-        carId,
-        currentOwnerId,
-        targetOwnerId,
-        session,
-      );
-
-      if (!changed) {
-        throw new ConflictException('Car ownership changed, try again');
-      }
-
-      const ownership = await this.carOwnershipsRepository.findOrCreate(
-        targetOwnerId,
-        carId,
-        DEFAULT_OWNERSHIP_CATEGORY,
-        session,
-      );
-      await this.carOwnershipsRepository.deleteAllByCarAndOwner(
-        carId,
-        currentOwnerId,
-        session,
-      );
-
-      return ownership;
-    });
-  }
-
-  async removeAllByCarId(
+  /**
+   * Deletes what hangs off a car that is being deleted: all its ownerships,
+   * its unanswered driver invitations and its pending transfer request.
+   * Runs in the caller's transaction.
+   */
+  async removeCarDependents(
     carId: string,
     session: ClientSession,
   ): Promise<void> {
     await this.carOwnershipsRepository.deleteAllByCarId(carId, session);
+    await this.carOwnershipsRepository.deleteOpenInvitationsByCarId(
+      carId,
+      session,
+    );
+    await this.transferRequestsRepository.deletePendingForCar(carId, session);
   }
 
   /**
@@ -188,23 +160,19 @@ export class CarOwnershipsService {
    * one ownership. Deleting the car removes them all.
    */
   private async deleteUnlessProtected(
-    ownership: CarOwnership | null,
+    ownership: CarOwnershipLean | null,
     session: ClientSession,
-  ): Promise<CarOwnership> {
+  ): Promise<CarOwnershipLean> {
     if (!ownership) {
-      throw new NotFoundException('Ownership not found');
+      throw new NotFoundException(OWNERSHIP_NOT_FOUND);
     }
 
     const carId = toIdString(ownership.car);
-    const mainOwnerId = await this.carOwnershipsRepository.lockCarAndFindOwnerId(
-      carId,
-      session,
-    );
+    const mainOwnerId =
+      await this.carOwnershipsRepository.lockCarAndFindOwnerId(carId, session);
 
     if (toIdString(ownership.owner) === mainOwnerId) {
-      throw new ConflictException(
-        'The main ownership cannot be deleted, only transferred',
-      );
+      throw new ConflictException(MAIN_OWNERSHIP_PROTECTED);
     }
 
     const count = await this.carOwnershipsRepository.countByCarId(
@@ -213,7 +181,7 @@ export class CarOwnershipsService {
     );
 
     if (count <= 1) {
-      throw new ConflictException("Cannot delete the car's only ownership");
+      throw new ConflictException(LAST_OWNERSHIP_PROTECTED);
     }
 
     const deleted = await this.carOwnershipsRepository.delete(
@@ -222,7 +190,7 @@ export class CarOwnershipsService {
     );
 
     if (!deleted) {
-      throw new NotFoundException('Ownership not found');
+      throw new NotFoundException(OWNERSHIP_NOT_FOUND);
     }
 
     return deleted;

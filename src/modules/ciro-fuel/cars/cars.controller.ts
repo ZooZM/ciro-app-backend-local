@@ -6,6 +6,7 @@ import {
   Param,
   Delete,
   Put,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -18,10 +19,9 @@ import { CreateMyCarDto } from './dto/create-my-car.dto';
 import { UpdateCarDto } from './dto/update-car.dto';
 import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
 import { CarMapper } from './mapper/car.mapper';
-
-interface AuthedRequest {
-  user: { userId: string };
-}
+import { QrCodeParams } from './dto/qr-code.params';
+import type { AuthedRequest } from '../common/authed-request';
+import { CursorQueryDto, mapPage } from '../common/pagination';
 
 @UseGuards(JwtAuthGuard)
 @Controller('cars')
@@ -40,9 +40,12 @@ export class CarsController {
 
   @UseGuards(AdminKeyGuard)
   @Get('admin/owner/:id')
-  async adminFindAllByOwnerId(@Param('id', ParseObjectIdPipe) id: string) {
-    const cars = await this.carsService.findAllByOwnerId(id);
-    return cars.map(CarMapper.toResponseDto);
+  async adminFindAllByOwnerId(
+    @Param('id', ParseObjectIdPipe) id: string,
+    @Query() query: CursorQueryDto,
+  ) {
+    const page = await this.carsService.adminFindPageByOwnerId(id, query);
+    return mapPage(page, (car) => CarMapper.toResponseDto(car));
   }
 
   @UseGuards(AdminKeyGuard)
@@ -77,21 +80,36 @@ export class CarsController {
   }
 
   @Get('me')
-  async findMine(@Req() req: AuthedRequest) {
-    const cars = await this.carsService.findAllByOwnerId(req.user.userId);
-    return cars.map(CarMapper.toResponseDto);
+  async findMine(@Req() req: AuthedRequest, @Query() query: CursorQueryDto) {
+    const page = await this.carsService.findPageByOwnerId(
+      req.user.userId,
+      query,
+    );
+    return mapPage(page, (car) => CarMapper.toResponseDto(car));
   }
 
   @Get('me/driving')
-  async findDriving(@Req() req: AuthedRequest) {
-    const cars = await this.carsService.findAllByDriverId(req.user.userId);
-    return cars.map(CarMapper.toResponseDto);
+  async findDriving(@Req() req: AuthedRequest, @Query() query: CursorQueryDto) {
+    const page = await this.carsService.findPageByDriverId(
+      req.user.userId,
+      query,
+    );
+    // Drivers do not see device ids or the other drivers.
+    return mapPage(page, (car) =>
+      CarMapper.toViewerResponseDto(car, req.user.userId),
+    );
   }
 
-  // qrCode is nfcId in database
+  /** The QR code carries the car's nfcId. Only people on the car get it. */
   @Get('qr/:qrCode')
-  async findCarByQrCode(@Param('qrCode') qrCode: string) {
-    const car = await this.carsService.findActiveByNfcId(qrCode);
+  async findCarByQrCode(
+    @Req() req: AuthedRequest,
+    @Param() params: QrCodeParams,
+  ) {
+    const car = await this.carsService.findViewableByNfcId(
+      params.qrCode,
+      req.user.userId,
+    );
     return CarMapper.toCarSummaryResponseDto(car);
   }
 
@@ -101,7 +119,7 @@ export class CarsController {
     @Param('id', ParseObjectIdPipe) id: string,
   ) {
     const car = await this.carsService.findViewable(id, req.user.userId);
-    return CarMapper.toResponseDto(car);
+    return CarMapper.toViewerResponseDto(car, req.user.userId);
   }
 
   @Put(':id')

@@ -11,9 +11,10 @@ describe('DriverInvitationsController', () => {
   let controller: DriverInvitationsController;
   let driverInvitationsService: {
     create: jest.Mock;
-    findAll: jest.Mock;
-    findAllByOwnerId: jest.Mock;
-    findAllByDriverId: jest.Mock;
+    createBatch: jest.Mock;
+    findPage: jest.Mock;
+    findSentPage: jest.Mock;
+    findReceivedPage: jest.Mock;
     findOneFor: jest.Mock;
     acceptInvitation: jest.Mock;
     rejectInvitation: jest.Mock;
@@ -38,13 +39,20 @@ describe('DriverInvitationsController', () => {
     driver: '507f191e810c19729de860ea',
     car: '507f1f77bcf86cd799439012',
   };
+  const query = { limit: 10, status: DriverInvitationStatus.SENT };
+  const page = { items: [invitation], nextCursor: 'next' };
+  const expectedPage = {
+    items: [DriverInvitationMapper.toResponseDto(invitation)],
+    nextCursor: 'next',
+  };
 
   beforeEach(async () => {
     driverInvitationsService = {
       create: jest.fn(),
-      findAll: jest.fn(),
-      findAllByOwnerId: jest.fn(),
-      findAllByDriverId: jest.fn(),
+      createBatch: jest.fn(),
+      findPage: jest.fn(),
+      findSentPage: jest.fn(),
+      findReceivedPage: jest.fn(),
       findOneFor: jest.fn(),
       acceptInvitation: jest.fn(),
       rejectInvitation: jest.fn(),
@@ -81,25 +89,27 @@ describe('DriverInvitationsController', () => {
     );
   });
 
-  it('lists sent invitations', async () => {
-    driverInvitationsService.findAllByOwnerId.mockResolvedValue([invitation]);
+  it('lists a page of sent invitations', async () => {
+    driverInvitationsService.findSentPage.mockResolvedValue(page);
 
-    await expect(controller.findSent(req)).resolves.toEqual([
-      DriverInvitationMapper.toResponseDto(invitation),
-    ]);
-    expect(driverInvitationsService.findAllByOwnerId).toHaveBeenCalledWith(
+    await expect(controller.findSent(req, query)).resolves.toEqual(
+      expectedPage,
+    );
+    expect(driverInvitationsService.findSentPage).toHaveBeenCalledWith(
       userId,
+      query,
     );
   });
 
-  it('lists received invitations', async () => {
-    driverInvitationsService.findAllByDriverId.mockResolvedValue([invitation]);
+  it('lists a page of received invitations', async () => {
+    driverInvitationsService.findReceivedPage.mockResolvedValue(page);
 
-    await expect(controller.findReceived(req)).resolves.toEqual([
-      DriverInvitationMapper.toResponseDto(invitation),
-    ]);
-    expect(driverInvitationsService.findAllByDriverId).toHaveBeenCalledWith(
+    await expect(controller.findReceived(req, query)).resolves.toEqual(
+      expectedPage,
+    );
+    expect(driverInvitationsService.findReceivedPage).toHaveBeenCalledWith(
       userId,
+      query,
     );
   });
 
@@ -115,10 +125,43 @@ describe('DriverInvitationsController', () => {
     );
   });
 
-  it('accepts an invitation as the caller', async () => {
-    driverInvitationsService.acceptInvitation.mockResolvedValue(undefined);
+  it('invites a batch of drivers with a limit', async () => {
+    const batchId = new Types.ObjectId('507f1f77bcf86cd799439051');
+    const batch = { _id: batchId, maxAccepted: 3 };
+    const batchDto = {
+      car: '507f1f77bcf86cd799439012',
+      drivers: ['507f191e810c19729de860ea'],
+      maxAccepted: 1,
+    };
+    const batched = { ...invitation, batch: batchId };
+    driverInvitationsService.createBatch.mockResolvedValue({
+      batch,
+      invitations: [batched],
+    });
 
-    await expect(controller.acceptInvitation(req, id)).resolves.toBeUndefined();
+    await expect(controller.createBatch(req, batchDto)).resolves.toEqual({
+      batchId: batchId.toHexString(),
+      maxAccepted: 3,
+      invitations: [
+        {
+          ...DriverInvitationMapper.toResponseDto(invitation),
+          batchId: batchId.toHexString(),
+        },
+      ],
+    });
+    expect(driverInvitationsService.createBatch).toHaveBeenCalledWith(
+      userId,
+      batchDto,
+    );
+  });
+
+  it('accepts an invitation as the caller', async () => {
+    const accepted = { ...invitation, status: DriverInvitationStatus.ACCEPTED };
+    driverInvitationsService.acceptInvitation.mockResolvedValue(accepted);
+
+    await expect(controller.acceptInvitation(req, id)).resolves.toEqual(
+      DriverInvitationMapper.toResponseDto(accepted),
+    );
     expect(driverInvitationsService.acceptInvitation).toHaveBeenCalledWith(
       id,
       userId,
@@ -126,9 +169,12 @@ describe('DriverInvitationsController', () => {
   });
 
   it('rejects an invitation as the caller', async () => {
-    driverInvitationsService.rejectInvitation.mockResolvedValue(undefined);
+    const rejected = { ...invitation, status: DriverInvitationStatus.REJECTED };
+    driverInvitationsService.rejectInvitation.mockResolvedValue(rejected);
 
-    await expect(controller.rejectInvitation(req, id)).resolves.toBeUndefined();
+    await expect(controller.rejectInvitation(req, id)).resolves.toEqual(
+      DriverInvitationMapper.toResponseDto(rejected),
+    );
     expect(driverInvitationsService.rejectInvitation).toHaveBeenCalledWith(
       id,
       userId,
@@ -147,12 +193,11 @@ describe('DriverInvitationsController', () => {
     );
   });
 
-  it('admin-lists invitations', async () => {
-    driverInvitationsService.findAll.mockResolvedValue([invitation]);
+  it('admin-lists a page of invitations', async () => {
+    driverInvitationsService.findPage.mockResolvedValue(page);
 
-    await expect(controller.findAll()).resolves.toEqual([
-      DriverInvitationMapper.toResponseDto(invitation),
-    ]);
+    await expect(controller.findAll(query)).resolves.toEqual(expectedPage);
+    expect(driverInvitationsService.findPage).toHaveBeenCalledWith(query);
   });
 
   it('admin-removes an invitation', async () => {

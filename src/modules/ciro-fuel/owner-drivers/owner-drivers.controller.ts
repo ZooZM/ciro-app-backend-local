@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -15,10 +16,8 @@ import { AddOwnerDriverDto } from './dto/add-owner-driver.dto';
 import { CreateOwnerDriversDto } from './dto/create-owner-drivers.dto';
 import { OwnerDriversMapper } from './mapper/owner-drivers.mapper';
 import { OwnerDriversService } from './owner-drivers.service';
-
-interface AuthedRequest {
-  user: { userId: string };
-}
+import type { AuthedRequest } from '../common/authed-request';
+import { CursorQueryDto, mapPage } from '../common/pagination';
 
 /** Users gain drivers only by invitation; direct writes are admin-only. */
 @UseGuards(JwtAuthGuard)
@@ -69,11 +68,9 @@ export class OwnerDriversController {
 
   @UseGuards(AdminKeyGuard)
   @Get('admin')
-  async findAll() {
-    const ownerDrivers = await this.ownerDriversService.findAll();
-    return ownerDrivers.map((entity) =>
-      OwnerDriversMapper.toResponseDto(entity),
-    );
+  async findAll(@Query() query: CursorQueryDto) {
+    const page = await this.ownerDriversService.findPage(query);
+    return mapPage(page, (entity) => OwnerDriversMapper.toResponseDto(entity));
   }
 
   @UseGuards(AdminKeyGuard)

@@ -11,7 +11,7 @@ describe('StationsController', () => {
   let controller: StationsController;
   const stationsService = {
     create: jest.fn(),
-    findAll: jest.fn(),
+    findPage: jest.fn(),
     findById: jest.fn(),
     update: jest.fn(),
     remove: jest.fn(),
@@ -61,11 +61,30 @@ describe('StationsController', () => {
     expect(stationsService.create).toHaveBeenCalledWith(createStationDto);
   });
 
-  it('maps station lists to response DTOs', async () => {
-    stationsService.findAll.mockResolvedValue([station]);
+  describe('lists', () => {
+    const query = { limit: 10 };
+    const expectedPage = {
+      items: [StationMapper.toResponseDto(station)],
+      nextCursor: 'next',
+    };
 
-    await expect(controller.findAll()).resolves.toEqual([
-      StationMapper.toResponseDto(station),
-    ]);
+    beforeEach(() => {
+      stationsService.findPage.mockResolvedValue({
+        items: [station],
+        nextCursor: 'next',
+      });
+    });
+
+    it('maps a page of active stations to response DTOs', async () => {
+      await expect(controller.findAll(query)).resolves.toEqual(expectedPage);
+      expect(stationsService.findPage).toHaveBeenCalledWith(query);
+    });
+
+    it('admin-lists a page of every station, inactive included', async () => {
+      await expect(controller.adminFindAll(query)).resolves.toEqual(
+        expectedPage,
+      );
+      expect(stationsService.findPage).toHaveBeenCalledWith(query, true);
+    });
   });
 });

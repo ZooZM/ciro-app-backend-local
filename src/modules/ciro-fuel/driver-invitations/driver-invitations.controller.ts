@@ -6,6 +6,7 @@ import {
   Param,
   Post,
   Put,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -14,11 +15,11 @@ import { AdminKeyGuard } from '../../../common/guards/admin-key.guard';
 import { ParseObjectIdPipe } from '../pipes/parse-object-id.pipe';
 import { DriverInvitationsService } from './driver-invitations.service';
 import { CreateDriverInvitationDto } from './dto/create-driver-invitation.dto';
+import { CreateDriverInvitationBatchDto } from './dto/create-driver-invitation-batch.dto';
 import { DriverInvitationMapper } from './mapper/driver-invitation.mapper';
-
-interface AuthedRequest {
-  user: { userId: string };
-}
+import type { AuthedRequest } from '../common/authed-request';
+import { mapPage } from '../common/pagination';
+import { ListDriverInvitationsQuery } from './dto/list-driver-invitations.query';
 
 @UseGuards(JwtAuthGuard)
 @Controller('driver-invitations')
@@ -31,9 +32,9 @@ export class DriverInvitationsController {
 
   @UseGuards(AdminKeyGuard)
   @Get('admin')
-  async findAll() {
-    const invitations = await this.driverInvitationsService.findAll();
-    return invitations.map((invitation) =>
+  async findAll(@Query() query: ListDriverInvitationsQuery) {
+    const page = await this.driverInvitationsService.findPage(query);
+    return mapPage(page, (invitation) =>
       DriverInvitationMapper.toResponseDto(invitation),
     );
   }
@@ -59,22 +60,44 @@ export class DriverInvitationsController {
     return DriverInvitationMapper.toResponseDto(invitation);
   }
 
+  /** Invites several drivers; `maxAccepted` caps how many can accept. */
+  @Post('batch')
+  async createBatch(
+    @Req() req: AuthedRequest,
+    @Body() createBatchDto: CreateDriverInvitationBatchDto,
+  ) {
+    const { batch, invitations } =
+      await this.driverInvitationsService.createBatch(
+        req.user.userId,
+        createBatchDto,
+      );
+    return DriverInvitationMapper.toBatchResponseDto(batch, invitations);
+  }
+
   @Get('me/sent')
-  async findSent(@Req() req: AuthedRequest) {
-    const invitations = await this.driverInvitationsService.findAllByOwnerId(
+  async findSent(
+    @Req() req: AuthedRequest,
+    @Query() query: ListDriverInvitationsQuery,
+  ) {
+    const page = await this.driverInvitationsService.findSentPage(
       req.user.userId,
+      query,
     );
-    return invitations.map((invitation) =>
+    return mapPage(page, (invitation) =>
       DriverInvitationMapper.toResponseDto(invitation),
     );
   }
 
   @Get('me/received')
-  async findReceived(@Req() req: AuthedRequest) {
-    const invitations = await this.driverInvitationsService.findAllByDriverId(
+  async findReceived(
+    @Req() req: AuthedRequest,
+    @Query() query: ListDriverInvitationsQuery,
+  ) {
+    const page = await this.driverInvitationsService.findReceivedPage(
       req.user.userId,
+      query,
     );
-    return invitations.map((invitation) =>
+    return mapPage(page, (invitation) =>
       DriverInvitationMapper.toResponseDto(invitation),
     );
   }
@@ -92,19 +115,27 @@ export class DriverInvitationsController {
   }
 
   @Put(':id/accept')
-  acceptInvitation(
+  async acceptInvitation(
     @Req() req: AuthedRequest,
     @Param('id', ParseObjectIdPipe) id: string,
   ) {
-    return this.driverInvitationsService.acceptInvitation(id, req.user.userId);
+    const invitation = await this.driverInvitationsService.acceptInvitation(
+      id,
+      req.user.userId,
+    );
+    return DriverInvitationMapper.toResponseDto(invitation);
   }
 
   @Put(':id/reject')
-  rejectInvitation(
+  async rejectInvitation(
     @Req() req: AuthedRequest,
     @Param('id', ParseObjectIdPipe) id: string,
   ) {
-    return this.driverInvitationsService.rejectInvitation(id, req.user.userId);
+    const invitation = await this.driverInvitationsService.rejectInvitation(
+      id,
+      req.user.userId,
+    );
+    return DriverInvitationMapper.toResponseDto(invitation);
   }
 
   @Delete(':id')

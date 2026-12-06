@@ -21,9 +21,11 @@ describe('CarsController', () => {
   let controller: CarsController;
   let carsService: {
     create: jest.Mock;
-    findAllByOwnerId: jest.Mock;
-    findAllByDriverId: jest.Mock;
+    findPageByOwnerId: jest.Mock;
+    adminFindPageByOwnerId: jest.Mock;
+    findPageByDriverId: jest.Mock;
     findViewable: jest.Mock;
+    findViewableByNfcId: jest.Mock;
     updateOwned: jest.Mock;
     removeOwned: jest.Mock;
     removeDriver: jest.Mock;
@@ -59,18 +61,25 @@ describe('CarsController', () => {
     vehicleCategory: car.vehicleCategory,
     fuelType: car.fuelType,
     lifeTimeKilometers: car.lifeTimeKilometers,
-    image: car.image,
     isActive: true,
     tankCapacity: car.tankCapacity,
   };
   const createCarDto: CreateCarDto = { ...createMyCarDto, owner: ownerId };
+  const query = { limit: 10 };
+  const page = { items: [car], nextCursor: 'next' };
+  const expectedPage = {
+    items: [CarMapper.toResponseDto(car)],
+    nextCursor: 'next',
+  };
 
   beforeEach(async () => {
     carsService = {
       create: jest.fn(),
-      findAllByOwnerId: jest.fn(),
-      findAllByDriverId: jest.fn(),
+      findPageByOwnerId: jest.fn(),
+      adminFindPageByOwnerId: jest.fn(),
+      findPageByDriverId: jest.fn(),
       findViewable: jest.fn(),
+      findViewableByNfcId: jest.fn(),
       updateOwned: jest.fn(),
       removeOwned: jest.fn(),
       removeDriver: jest.fn(),
@@ -99,22 +108,51 @@ describe('CarsController', () => {
     expect(carsService.create).toHaveBeenCalledWith(createCarDto);
   });
 
-  it("lists the caller's cars", async () => {
-    carsService.findAllByOwnerId.mockResolvedValue([car]);
+  it("lists the caller's cars as a page", async () => {
+    carsService.findPageByOwnerId.mockResolvedValue(page);
 
-    await expect(controller.findMine(req)).resolves.toEqual([
-      CarMapper.toResponseDto(car),
-    ]);
-    expect(carsService.findAllByOwnerId).toHaveBeenCalledWith(ownerId);
+    await expect(controller.findMine(req, query)).resolves.toEqual(
+      expectedPage,
+    );
+    expect(carsService.findPageByOwnerId).toHaveBeenCalledWith(ownerId, query);
   });
 
-  it('lists the cars the caller drives', async () => {
-    carsService.findAllByDriverId.mockResolvedValue([car]);
+  it('lists the cars the caller drives as a page', async () => {
+    carsService.findPageByDriverId.mockResolvedValue(page);
 
-    await expect(controller.findDriving(req)).resolves.toEqual([
-      CarMapper.toResponseDto(car),
-    ]);
-    expect(carsService.findAllByDriverId).toHaveBeenCalledWith(ownerId);
+    await expect(controller.findDriving(req, query)).resolves.toEqual(
+      expectedPage,
+    );
+    expect(carsService.findPageByDriverId).toHaveBeenCalledWith(ownerId, query);
+  });
+
+  it('hides device ids and other drivers from a non-owner viewer', async () => {
+    const driverReq = { user: { userId: '507f1f77bcf86cd799439021' } };
+    carsService.findViewable.mockResolvedValue({
+      ...car,
+      nfcId: 'tag-1',
+      gpsId: 'gps-1',
+      drivers: [new Types.ObjectId('507f1f77bcf86cd799439021')],
+    });
+
+    const dto = await controller.findById(driverReq, 'car-id');
+
+    expect(dto).not.toHaveProperty('nfcId');
+    expect(dto).not.toHaveProperty('gpsId');
+    expect(dto).not.toHaveProperty('driverIds');
+    expect(dto).toMatchObject({ id: carId.toHexString(), ownerId });
+  });
+
+  it('resolves a QR code for a caller on the car', async () => {
+    carsService.findViewableByNfcId.mockResolvedValue(car);
+
+    await expect(
+      controller.findCarByQrCode(req, { qrCode: 'tag-1' }),
+    ).resolves.toEqual(CarMapper.toCarSummaryResponseDto(car));
+    expect(carsService.findViewableByNfcId).toHaveBeenCalledWith(
+      'tag-1',
+      ownerId,
+    );
   });
 
   it('gets a car the caller can view', async () => {
@@ -171,13 +209,16 @@ describe('CarsController', () => {
     expect(carsService.create).toHaveBeenCalledWith(createCarDto);
   });
 
-  it('admin-lists cars by owner', async () => {
-    carsService.findAllByOwnerId.mockResolvedValue([car]);
+  it('admin-lists cars by owner as a page', async () => {
+    carsService.adminFindPageByOwnerId.mockResolvedValue(page);
 
-    await expect(controller.adminFindAllByOwnerId(ownerId)).resolves.toEqual([
-      CarMapper.toResponseDto(car),
-    ]);
-    expect(carsService.findAllByOwnerId).toHaveBeenCalledWith(ownerId);
+    await expect(
+      controller.adminFindAllByOwnerId(ownerId, query),
+    ).resolves.toEqual(expectedPage);
+    expect(carsService.adminFindPageByOwnerId).toHaveBeenCalledWith(
+      ownerId,
+      query,
+    );
   });
 
   it('admin-updates a car', async () => {

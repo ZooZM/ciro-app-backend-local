@@ -6,35 +6,35 @@ import { UpdateCarOwnershipDto } from './dto/update-car-ownership.dto';
 import {
   CarOwnership,
   CarOwnershipDocument,
+  CarOwnershipLean,
 } from './schema/car-ownership.schema';
 import { Car, CarDocument } from '../cars/schemas/car.schema';
+import { runInTransaction } from '../common/run-in-transaction';
+import {
+  DriverInvitation,
+  DriverInvitationDocument,
+} from '../driver-invitations/schemas/driver-invitation.schema';
+import { DriverInvitationStatus } from '../driver-invitations/enum/driver-invitation-status.enum';
+import { CursorQuery, Page, paginate } from '../common/pagination';
 
+/**
+ * Writes can fail with a duplicate-key error (11000) on the unique
+ * `{ owner, car }` index; the service maps it to 409.
+ */
 @Injectable()
 export class CarOwnershipsRepository {
   constructor(
     @InjectModel(CarOwnership.name)
     private readonly carOwnershipsModel: Model<CarOwnershipDocument>,
     @InjectModel(Car.name) private readonly carsModel: Model<CarDocument>,
+    @InjectModel(DriverInvitation.name)
+    private readonly driverInvitationsModel: Model<DriverInvitationDocument>,
     @InjectConnection() private readonly connection: Connection,
   ) {}
 
-  /**
-   * Runs `fn` in one MongoDB transaction (needs a replica set). `fn` must write
-   * only through `session`; it is retried on transient errors.
-   */
-  async runInTransaction<T>(
-    fn: (session: ClientSession) => Promise<T>,
-  ): Promise<T> {
-    const session = await this.connection.startSession();
-    try {
-      let result!: T;
-      await session.withTransaction(async () => {
-        result = await fn(session);
-      });
-      return result;
-    } finally {
-      await session.endSession();
-    }
+  /** See `common/run-in-transaction.ts`: `fn` writes only through `session`. */
+  runInTransaction<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
+    return runInTransaction(this.connection, fn);
   }
 
   async create(
@@ -61,29 +61,34 @@ export class CarOwnershipsRepository {
   }
 
   /** Matches on owner too, so a user can never touch another user's record. */
-  async updateOwned(
+  updateOwned(
     id: string,
     ownerId: string,
     updateCarOwnershipDto: UpdateCarOwnershipDto,
-  ): Promise<CarOwnershipDocument | null> {
-    return this.carOwnershipsModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), owner: new Types.ObjectId(ownerId) },
-      { category: updateCarOwnershipDto.category },
-      { returnDocument: 'after', runValidators: true },
-    );
+  ): Promise<CarOwnershipLean | null> {
+    return this.carOwnershipsModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), owner: new Types.ObjectId(ownerId) },
+        { $set: { category: updateCarOwnershipDto.category } },
+        { returnDocument: 'after', runValidators: true },
+      )
+      .lean<CarOwnershipLean>()
+      .exec();
   }
 
-  async findOwned(
+  findOwned(
     id: string,
     ownerId: string,
     session?: ClientSession,
-  ): Promise<CarOwnershipDocument | null> {
+  ): Promise<CarOwnershipLean | null> {
     return this.carOwnershipsModel
       .findOne({
         _id: new Types.ObjectId(id),
         owner: new Types.ObjectId(ownerId),
       })
-      .session(session ?? null);
+      .session(session ?? null)
+      .lean<CarOwnershipLean>()
+      .exec();
   }
 
   async existsForOwnerAndCar(ownerId: string, carId: string): Promise<boolean> {
@@ -129,41 +134,27 @@ export class CarOwnershipsRepository {
     return car ? String(car.owner) : null;
   }
 
-  /** Conditional on the current owner, so concurrent transfers cannot both win. */
-  async changeCarOwner(
-    carId: string,
-    fromOwnerId: string,
-    toOwnerId: string,
-    session?: ClientSession,
-  ): Promise<boolean> {
-    const result = await this.carsModel.updateOne(
-      {
-        _id: new Types.ObjectId(carId),
-        owner: new Types.ObjectId(fromOwnerId),
-      },
-      { owner: new Types.ObjectId(toOwnerId) },
-      { session },
-    );
-    return result.modifiedCount === 1;
-  }
-
   /** The owner's record for the car, created if they have none. */
   async findOrCreate(
     ownerId: string,
     carId: string,
     category: string,
     session?: ClientSession,
-  ): Promise<CarOwnershipDocument> {
-    const filter = {
-      owner: new Types.ObjectId(ownerId),
-      car: new Types.ObjectId(carId),
-    };
+  ): Promise<CarOwnershipLean> {
+    const ownership = await this.carOwnershipsModel
+      .findOneAndUpdate(
+        { owner: new Types.ObjectId(ownerId), car: new Types.ObjectId(carId) },
+        { $setOnInsert: { category } },
+        { upsert: true, returnDocument: 'after', session },
+      )
+      .lean<CarOwnershipLean>()
+      .exec();
 
-    return this.carOwnershipsModel.findOneAndUpdate(
-      filter,
-      { $setOnInsert: { category } },
-      { upsert: true, returnDocument: 'after', session },
-    );
+    if (!ownership) {
+      throw new Error('Car ownership upsert returned no document');
+    }
+
+    return ownership;
   }
 
   async deleteAllByCarAndOwner(
@@ -180,18 +171,25 @@ export class CarOwnershipsRepository {
     );
   }
 
-  async findById(
+  findById(
     id: string,
     session?: ClientSession,
-  ): Promise<CarOwnershipDocument | null> {
-    return this.carOwnershipsModel.findById(id).session(session ?? null);
+  ): Promise<CarOwnershipLean | null> {
+    return this.carOwnershipsModel
+      .findById(id)
+      .session(session ?? null)
+      .lean<CarOwnershipLean>()
+      .exec();
   }
 
-  async delete(
+  delete(
     id: string,
     session?: ClientSession,
-  ): Promise<CarOwnershipDocument | null> {
-    return this.carOwnershipsModel.findByIdAndDelete(id, { session });
+  ): Promise<CarOwnershipLean | null> {
+    return this.carOwnershipsModel
+      .findByIdAndDelete(id, { session })
+      .lean<CarOwnershipLean>()
+      .exec();
   }
 
   async deleteAllByCarId(
@@ -204,7 +202,33 @@ export class CarOwnershipsRepository {
     );
   }
 
-  async findAllByOwnerId(ownerId: string): Promise<CarOwnershipDocument[]> {
-    return this.carOwnershipsModel.find({ owner: ownerId });
+  /**
+   * Deletes the car's unanswered (SENT) driver invitations, so none can be
+   * accepted after the car is deleted or changes owner. Answered ones stay
+   * as history. Index: `{ car: 1, status: 1 }`.
+   */
+  async deleteOpenInvitationsByCarId(
+    carId: string,
+    session?: ClientSession,
+  ): Promise<void> {
+    await this.driverInvitationsModel.deleteMany(
+      {
+        car: new Types.ObjectId(carId),
+        status: DriverInvitationStatus.SENT,
+      },
+      { session },
+    );
+  }
+
+  /** Index: `{ owner: 1, createdAt: -1, _id: -1 }`. */
+  findPageByOwnerId(
+    ownerId: string,
+    query: CursorQuery,
+  ): Promise<Page<CarOwnershipLean>> {
+    return paginate<CarOwnershipDocument, CarOwnershipLean>(
+      this.carOwnershipsModel,
+      { owner: new Types.ObjectId(ownerId) },
+      query,
+    );
   }
 }

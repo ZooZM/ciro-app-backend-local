@@ -1,6 +1,17 @@
 import { PartialType } from '@nestjs/mapped-types';
 import { UpdateCarDto } from './update-car.dto';
-import { IsBoolean, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import {
+  IsBoolean,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
+import {
+  DEVICE_ID_MAX_LENGTH,
+  DEVICE_ID_PATTERN,
+} from '../consts/car.constants';
 
 export class AdminUpdateCarDto extends PartialType(UpdateCarDto) {
   @IsBoolean()
@@ -9,11 +20,15 @@ export class AdminUpdateCarDto extends PartialType(UpdateCarDto) {
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(DEVICE_ID_MAX_LENGTH)
+  @Matches(DEVICE_ID_PATTERN)
   @IsOptional()
   gpsId?: string;
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(DEVICE_ID_MAX_LENGTH)
+  @Matches(DEVICE_ID_PATTERN)
   @IsOptional()
   nfcId?: string;
 }
