@@ -21,6 +21,7 @@ import { StationsModule } from './modules/ciro-fuel/stations/stations.module';
 import { CarsModule } from './modules/ciro-fuel/cars/cars.module';
 import { CarOwnershipsModule } from './modules/ciro-fuel/car-ownerships/car-ownerships.module';
 import { DriverInvitationsModule } from './modules/ciro-fuel/driver-invitations/driver-invitations.module';
+import { OwnerDriversModule } from './modules/ciro-fuel/owner-drivers/owner-drivers.module';
 import { PaymentVerificationsModule } from './modules/ciro-fuel/payment-verifications/payment-verifications.module';
 import { CiroFuelTransactionsModule } from './modules/ciro-fuel/ciro-fuel-transactions/ciro-fuel-transactions.module';
 import { TransactionsModule } from './modules/transactions/transactions.module';
@@ -182,6 +183,7 @@ const DEV_MODULES = devModules();
     CarsModule,
     CarOwnershipsModule,
     DriverInvitationsModule,
+    OwnerDriversModule,
     PaymentVerificationsModule,
     CiroFuelTransactionsModule,
     TransactionsModule,
