@@ -1,4 +1,6 @@
+import { NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import { Types } from 'mongoose';
 import { getQueueToken } from '@nestjs/bullmq';
 import { CiroFuelTransactionsService } from './ciro-fuel-transactions.service';
 import { CiroFuelTransactionsRepository } from './ciro-fuel-transactions.repository';
@@ -18,6 +20,7 @@ describe('CiroFuelTransactionsService', () => {
     create: jest.fn(),
     findById: jest.fn(),
     findAllByOwnerId: jest.fn(),
+    findAllByDriverId: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -91,5 +94,45 @@ describe('CiroFuelTransactionsService', () => {
 
     await expect(service.findAllByOwnerId(ownerId)).resolves.toBe(transactions);
     expect(repository.findAllByOwnerId).toHaveBeenCalledWith(ownerId);
+  });
+
+  it('finds transactions by driver through the repository', async () => {
+    const driverId = '507f1f77bcf86cd799439013';
+    const transactions = [{ _id: 'transaction-id' }];
+    repository.findAllByDriverId.mockResolvedValue(transactions);
+
+    await expect(service.findAllByDriverId(driverId)).resolves.toBe(
+      transactions,
+    );
+    expect(repository.findAllByDriverId).toHaveBeenCalledWith(driverId);
+  });
+
+  describe('findByIdFor', () => {
+    const ownerId = '507f1f77bcf86cd799439014';
+    const driverId = '507f1f77bcf86cd799439013';
+    const transaction = {
+      _id: 'transaction-id',
+      owner: new Types.ObjectId(ownerId),
+      driver: new Types.ObjectId(driverId),
+    };
+
+    beforeEach(() => {
+      repository.findById.mockResolvedValue(transaction);
+    });
+
+    it.each([
+      ['owner', ownerId],
+      ['driver', driverId],
+    ])('returns the transaction to its %s', async (_label, userId) => {
+      await expect(
+        service.findByIdFor('transaction-id', userId),
+      ).resolves.toBe(transaction);
+    });
+
+    it('hides the transaction from anyone else', async () => {
+      await expect(
+        service.findByIdFor('transaction-id', '507f1f77bcf86cd799439099'),
+      ).rejects.toThrow(new NotFoundException('Fuel transaction not found'));
+    });
   });
 });

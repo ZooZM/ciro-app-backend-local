@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { DriverInvitationsController } from './driver-invitations.controller';
@@ -11,17 +12,22 @@ describe('DriverInvitationsController', () => {
   let driverInvitationsService: {
     create: jest.Mock;
     findAll: jest.Mock;
-    findOne: jest.Mock;
+    findAllByOwnerId: jest.Mock;
+    findAllByDriverId: jest.Mock;
+    findOneFor: jest.Mock;
     acceptInvitation: jest.Mock;
     rejectInvitation: jest.Mock;
+    cancelInvitation: jest.Mock;
     remove: jest.Mock;
   };
 
   const id = '507f1f77bcf86cd799439011';
+  const userId = '507f1f77bcf86cd799439021';
+  const req = { user: { userId } };
   const now = new Date('2026-01-01T00:00:00.000Z');
   const invitation = {
     _id: new Types.ObjectId(id),
-    owner: new Types.ObjectId(id),
+    owner: new Types.ObjectId(userId),
     driver: new Types.ObjectId('507f191e810c19729de860ea'),
     car: new Types.ObjectId('507f1f77bcf86cd799439012'),
     status: DriverInvitationStatus.SENT,
@@ -29,7 +35,6 @@ describe('DriverInvitationsController', () => {
     updatedAt: now,
   };
   const createDto: CreateDriverInvitationDto = {
-    owner: id,
     driver: '507f191e810c19729de860ea',
     car: '507f1f77bcf86cd799439012',
   };
@@ -38,9 +43,12 @@ describe('DriverInvitationsController', () => {
     driverInvitationsService = {
       create: jest.fn(),
       findAll: jest.fn(),
-      findOne: jest.fn(),
+      findAllByOwnerId: jest.fn(),
+      findAllByDriverId: jest.fn(),
+      findOneFor: jest.fn(),
       acceptInvitation: jest.fn(),
       rejectInvitation: jest.fn(),
+      cancelInvitation: jest.fn(),
       remove: jest.fn(),
     };
 
@@ -51,6 +59,8 @@ describe('DriverInvitationsController', () => {
           provide: DriverInvitationsService,
           useValue: driverInvitationsService,
         },
+        // AdminKeyGuard on the admin routes is instantiated with the module.
+        { provide: ConfigService, useValue: { get: jest.fn() } },
       ],
     }).compile();
 
@@ -59,51 +69,96 @@ describe('DriverInvitationsController', () => {
     );
   });
 
-  it('creates an invitation', async () => {
+  it('creates an invitation from the caller', async () => {
     driverInvitationsService.create.mockResolvedValue(invitation);
 
-    await expect(controller.create(createDto)).resolves.toEqual(
+    await expect(controller.create(req, createDto)).resolves.toEqual(
       DriverInvitationMapper.toResponseDto(invitation),
     );
-    expect(driverInvitationsService.create).toHaveBeenCalledWith(createDto);
+    expect(driverInvitationsService.create).toHaveBeenCalledWith(
+      userId,
+      createDto,
+    );
   });
 
-  it('lists invitations', async () => {
+  it('lists sent invitations', async () => {
+    driverInvitationsService.findAllByOwnerId.mockResolvedValue([invitation]);
+
+    await expect(controller.findSent(req)).resolves.toEqual([
+      DriverInvitationMapper.toResponseDto(invitation),
+    ]);
+    expect(driverInvitationsService.findAllByOwnerId).toHaveBeenCalledWith(
+      userId,
+    );
+  });
+
+  it('lists received invitations', async () => {
+    driverInvitationsService.findAllByDriverId.mockResolvedValue([invitation]);
+
+    await expect(controller.findReceived(req)).resolves.toEqual([
+      DriverInvitationMapper.toResponseDto(invitation),
+    ]);
+    expect(driverInvitationsService.findAllByDriverId).toHaveBeenCalledWith(
+      userId,
+    );
+  });
+
+  it('gets an invitation the caller is part of', async () => {
+    driverInvitationsService.findOneFor.mockResolvedValue(invitation);
+
+    await expect(controller.findOne(req, id)).resolves.toEqual(
+      DriverInvitationMapper.toResponseDto(invitation),
+    );
+    expect(driverInvitationsService.findOneFor).toHaveBeenCalledWith(
+      id,
+      userId,
+    );
+  });
+
+  it('accepts an invitation as the caller', async () => {
+    driverInvitationsService.acceptInvitation.mockResolvedValue(undefined);
+
+    await expect(controller.acceptInvitation(req, id)).resolves.toBeUndefined();
+    expect(driverInvitationsService.acceptInvitation).toHaveBeenCalledWith(
+      id,
+      userId,
+    );
+  });
+
+  it('rejects an invitation as the caller', async () => {
+    driverInvitationsService.rejectInvitation.mockResolvedValue(undefined);
+
+    await expect(controller.rejectInvitation(req, id)).resolves.toBeUndefined();
+    expect(driverInvitationsService.rejectInvitation).toHaveBeenCalledWith(
+      id,
+      userId,
+    );
+  });
+
+  it('cancels an invitation as the caller', async () => {
+    driverInvitationsService.cancelInvitation.mockResolvedValue(invitation);
+
+    await expect(controller.cancel(req, id)).resolves.toEqual(
+      DriverInvitationMapper.toResponseDto(invitation),
+    );
+    expect(driverInvitationsService.cancelInvitation).toHaveBeenCalledWith(
+      id,
+      userId,
+    );
+  });
+
+  it('admin-lists invitations', async () => {
     driverInvitationsService.findAll.mockResolvedValue([invitation]);
 
     await expect(controller.findAll()).resolves.toEqual([
       DriverInvitationMapper.toResponseDto(invitation),
     ]);
-    expect(driverInvitationsService.findAll).toHaveBeenCalled();
   });
 
-  it('gets an invitation by id', async () => {
-    driverInvitationsService.findOne.mockResolvedValue(invitation);
-
-    await expect(controller.findOne(id)).resolves.toEqual(
-      DriverInvitationMapper.toResponseDto(invitation),
-    );
-    expect(driverInvitationsService.findOne).toHaveBeenCalledWith(id);
-  });
-
-  it('accepts an invitation by id', async () => {
-    driverInvitationsService.acceptInvitation.mockResolvedValue(undefined);
-
-    await expect(controller.acceptInvitation(id)).resolves.toBeUndefined();
-    expect(driverInvitationsService.acceptInvitation).toHaveBeenCalledWith(id);
-  });
-
-  it('rejects an invitation by id', async () => {
-    driverInvitationsService.rejectInvitation.mockResolvedValue(undefined);
-
-    await expect(controller.rejectInvitation(id)).resolves.toBeUndefined();
-    expect(driverInvitationsService.rejectInvitation).toHaveBeenCalledWith(id);
-  });
-
-  it('removes an invitation', async () => {
+  it('admin-removes an invitation', async () => {
     driverInvitationsService.remove.mockResolvedValue(invitation);
 
-    await expect(controller.remove(id)).resolves.toEqual(
+    await expect(controller.adminRemove(id)).resolves.toEqual(
       DriverInvitationMapper.toResponseDto(invitation),
     );
     expect(driverInvitationsService.remove).toHaveBeenCalledWith(id);

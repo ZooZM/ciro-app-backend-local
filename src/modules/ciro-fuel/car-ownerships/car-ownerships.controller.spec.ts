@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { CarOwnershipsController } from './car-ownerships.controller';
@@ -12,8 +13,9 @@ describe('CarOwnershipsController', () => {
   let carOwnershipsService: {
     create: jest.Mock;
     findAllByOwnerId: jest.Mock;
-    update: jest.Mock;
+    updateOwned: jest.Mock;
     remove: jest.Mock;
+    removeOwned: jest.Mock;
   };
 
   const ownerId = '507f1f77bcf86cd799439011';
@@ -37,14 +39,17 @@ describe('CarOwnershipsController', () => {
     carOwnershipsService = {
       create: jest.fn(),
       findAllByOwnerId: jest.fn(),
-      update: jest.fn(),
+      updateOwned: jest.fn(),
       remove: jest.fn(),
+      removeOwned: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [CarOwnershipsController],
       providers: [
         { provide: CarOwnershipsService, useValue: carOwnershipsService },
+        // AdminKeyGuard on the admin routes is instantiated with the module.
+        { provide: ConfigService, useValue: { get: jest.fn() } },
       ],
     }).compile();
 
@@ -69,15 +74,40 @@ describe('CarOwnershipsController', () => {
     expect(carOwnershipsService.findAllByOwnerId).toHaveBeenCalledWith(ownerId);
   });
 
-  it('updates an ownership', async () => {
+  it("lists the signed-in user's ownerships", async () => {
+    carOwnershipsService.findAllByOwnerId.mockResolvedValue([ownership]);
+
+    await expect(
+      controller.findMine({ user: { userId: ownerId } }),
+    ).resolves.toEqual([CarOwnershipMapper.toResponseDto(ownership)]);
+    expect(carOwnershipsService.findAllByOwnerId).toHaveBeenCalledWith(ownerId);
+  });
+
+  it("updates the signed-in user's ownership", async () => {
     const id = 'ownership-id';
     const updateDto: UpdateCarOwnershipDto = { category: 'commercial' };
-    carOwnershipsService.update.mockResolvedValue(ownership);
+    carOwnershipsService.updateOwned.mockResolvedValue(ownership);
 
-    await expect(controller.update(id, updateDto)).resolves.toEqual(
-      CarOwnershipMapper.toResponseDto(ownership),
+    await expect(
+      controller.update({ user: { userId: ownerId } }, id, updateDto),
+    ).resolves.toEqual(CarOwnershipMapper.toResponseDto(ownership));
+    expect(carOwnershipsService.updateOwned).toHaveBeenCalledWith(
+      id,
+      ownerId,
+      updateDto,
     );
-    expect(carOwnershipsService.update).toHaveBeenCalledWith(id, updateDto);
+  });
+
+  it("removes the signed-in user's ownership", async () => {
+    carOwnershipsService.removeOwned.mockResolvedValue(ownership);
+
+    await expect(
+      controller.removeMine({ user: { userId: ownerId } }, 'ownership-id'),
+    ).resolves.toEqual(CarOwnershipMapper.toResponseDto(ownership));
+    expect(carOwnershipsService.removeOwned).toHaveBeenCalledWith(
+      'ownership-id',
+      ownerId,
+    );
   });
 
   it('removes an ownership', async () => {

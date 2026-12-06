@@ -35,4 +35,13 @@ export class DriverInvitation {
 export const DriverInvitationSchema =
   SchemaFactory.createForClass(DriverInvitation);
 
-DriverInvitationSchema.index({ owner: 1, driver: 1, car: 1 }, { unique: true });
+// At most one unanswered invitation per (owner, driver, car). Answered ones
+// are history, so the same driver can be invited again after a rejection.
+DriverInvitationSchema.index(
+  { owner: 1, driver: 1, car: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: DriverInvitationStatus.SENT },
+    name: 'one_pending_invitation',
+  },
+);

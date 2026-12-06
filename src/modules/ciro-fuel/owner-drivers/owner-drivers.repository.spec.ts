@@ -1,4 +1,5 @@
-import { getModelToken } from '@nestjs/mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
+import { Car } from '../cars/schemas/car.schema';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { OwnerDriversRepository } from './owner-drivers.repository';
@@ -29,7 +30,10 @@ describe('OwnerDriversRepository', () => {
     setDefaultsOnInsert: true,
   };
 
+  let carsModel: { updateMany: jest.Mock };
+
   beforeEach(async () => {
+    carsModel = { updateMany: jest.fn().mockResolvedValue({}) };
     ownerDriversModel = {
       create: jest.fn().mockResolvedValue(ownerDrivers),
       findOne: jest.fn().mockResolvedValue(ownerDrivers),
@@ -44,6 +48,8 @@ describe('OwnerDriversRepository', () => {
           provide: getModelToken(OwnerDrivers.name),
           useValue: ownerDriversModel,
         },
+        { provide: getModelToken(Car.name), useValue: carsModel },
+        { provide: getConnectionToken(), useValue: {} },
       ],
     }).compile();
 
@@ -119,7 +125,25 @@ describe('OwnerDriversRepository', () => {
     expect(ownerDriversModel.findOneAndUpdate).toHaveBeenCalledWith(
       expectedFilter,
       { $pull: { drivers: new Types.ObjectId(driverId) } },
-      { returnDocument: 'after' },
+      { returnDocument: 'after', session: undefined },
     );
+  });
+
+  it("pulls drivers off every car the owner owns", async () => {
+    const session = {} as never;
+
+    await repository.pullDriversFromOwnerCars(ownerId, [driverId], session);
+
+    expect(carsModel.updateMany).toHaveBeenCalledWith(
+      { owner: new Types.ObjectId(ownerId) },
+      { $pullAll: { drivers: [new Types.ObjectId(driverId)] } },
+      { session },
+    );
+  });
+
+  it('skips the car update when there are no drivers', async () => {
+    await repository.pullDriversFromOwnerCars(ownerId, []);
+
+    expect(carsModel.updateMany).not.toHaveBeenCalled();
   });
 });

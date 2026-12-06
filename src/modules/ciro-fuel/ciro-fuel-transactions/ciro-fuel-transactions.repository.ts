@@ -64,6 +64,10 @@ export class CiroFuelTransactionsRepository {
     return this.ciroFuelTransactionsModel.find({ owner: ownerId }).exec();
   }
 
+  findAllByDriverId(driverId: string): Promise<CiroFuelTransactionDocument[]> {
+    return this.ciroFuelTransactionsModel.find({ driver: driverId }).exec();
+  }
+
   /**
    * Atomically claims pending work or a processing transaction whose lease
    * expired. Returns null when another worker owns a fresh claim or it is done.

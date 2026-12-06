@@ -1,18 +1,40 @@
 import { Injectable } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { isDuplicateKeyError } from '../../wallet/ledger.errors';
 import {
   OwnerDrivers,
   OwnerDriversDocument,
 } from './schemas/owner-drivers.schema';
+import { Car, CarDocument } from '../cars/schemas/car.schema';
 
 @Injectable()
 export class OwnerDriversRepository {
   constructor(
     @InjectModel(OwnerDrivers.name)
     private readonly ownerDriversModel: Model<OwnerDriversDocument>,
+    @InjectModel(Car.name) private readonly carsModel: Model<CarDocument>,
+    @InjectConnection() private readonly connection: Connection,
   ) {}
+
+  /**
+   * Runs `fn` in one MongoDB transaction (needs a replica set). `fn` must write
+   * only through `session`; it is retried on transient errors.
+   */
+  async runInTransaction<T>(
+    fn: (session: ClientSession) => Promise<T>,
+  ): Promise<T> {
+    const session = await this.connection.startSession();
+    try {
+      let result!: T;
+      await session.withTransaction(async () => {
+        result = await fn(session);
+      });
+      return result;
+    } finally {
+      await session.endSession();
+    }
+  }
 
   async create(
     ownerId: string,
@@ -35,6 +57,13 @@ export class OwnerDriversRepository {
   async findByOwnerId(ownerId: string): Promise<OwnerDriversDocument | null> {
     return this.ownerDriversModel.findOne({
       owner: new Types.ObjectId(ownerId),
+    });
+  }
+
+  /** The lists a user appears in as a driver, i.e. the owners they drive for. */
+  async findAllByDriverId(driverId: string): Promise<OwnerDriversDocument[]> {
+    return this.ownerDriversModel.find({
+      drivers: new Types.ObjectId(driverId),
     });
   }
 
@@ -67,16 +96,39 @@ export class OwnerDriversRepository {
   async removeDriver(
     ownerId: string,
     driverId: string,
+    session?: ClientSession,
   ): Promise<OwnerDriversDocument | null> {
     return this.ownerDriversModel.findOneAndUpdate(
       { owner: new Types.ObjectId(ownerId) },
       { $pull: { drivers: new Types.ObjectId(driverId) } },
-      { returnDocument: 'after' },
+      { returnDocument: 'after', session },
     );
   }
 
-  async delete(id: string): Promise<OwnerDriversDocument | null> {
-    return this.ownerDriversModel.findByIdAndDelete(id);
+  /** Takes the drivers off every car the owner owns. */
+  async pullDriversFromOwnerCars(
+    ownerId: string,
+    driverIds: string[],
+    session?: ClientSession,
+  ): Promise<void> {
+    if (driverIds.length === 0) return;
+
+    await this.carsModel.updateMany(
+      { owner: new Types.ObjectId(ownerId) },
+      {
+        $pullAll: {
+          drivers: driverIds.map((driverId) => new Types.ObjectId(driverId)),
+        },
+      },
+      { session },
+    );
+  }
+
+  async delete(
+    id: string,
+    session?: ClientSession,
+  ): Promise<OwnerDriversDocument | null> {
+    return this.ownerDriversModel.findByIdAndDelete(id, { session });
   }
 
   private async upsertDriver(

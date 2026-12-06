@@ -6,6 +6,9 @@ import { User } from '../../../users/schemas/user.schema';
 export type CarOwnershipDocument = HydratedDocument<CarOwnership>;
 export type CarOwnershipLean = CarOwnership & { _id: Types.ObjectId };
 
+/** Category given to the ownership created together with a car. */
+export const DEFAULT_OWNERSHIP_CATEGORY = 'private';
+
 @Schema({ timestamps: true })
 export class CarOwnership {
   _id: Types.ObjectId;
@@ -26,3 +29,5 @@ export class CarOwnership {
 export const CarOwnershipSchema = SchemaFactory.createForClass(CarOwnership);
 
 CarOwnershipSchema.index({ owner: 1, car: 1, category: 1 }, { unique: true });
+// Cleanup when a car is deleted.
+CarOwnershipSchema.index({ car: 1 });

@@ -19,13 +19,14 @@ export class DriverInvitationsRepository {
   ) {}
 
   async create(
+    ownerId: string,
     createDriverInvitationDto: CreateDriverInvitationDto,
   ): Promise<DriverInvitationDocument> {
-    const { owner, driver, car, ...invitation } = createDriverInvitationDto;
+    const { driver, car, ...invitation } = createDriverInvitationDto;
 
     return this.driverInvitationsModel.create({
       ...invitation,
-      owner: new Types.ObjectId(owner),
+      owner: new Types.ObjectId(ownerId),
       driver: new Types.ObjectId(driver),
       car: new Types.ObjectId(car),
     });
@@ -33,6 +34,20 @@ export class DriverInvitationsRepository {
 
   async findAll(): Promise<DriverInvitationDocument[]> {
     return this.driverInvitationsModel.find();
+  }
+
+  async findAllByOwnerId(ownerId: string): Promise<DriverInvitationDocument[]> {
+    return this.driverInvitationsModel.find({
+      owner: new Types.ObjectId(ownerId),
+    });
+  }
+
+  async findAllByDriverId(
+    driverId: string,
+  ): Promise<DriverInvitationDocument[]> {
+    return this.driverInvitationsModel.find({
+      driver: new Types.ObjectId(driverId),
+    });
   }
 
   async findById(id: string): Promise<DriverInvitationDocument | null> {

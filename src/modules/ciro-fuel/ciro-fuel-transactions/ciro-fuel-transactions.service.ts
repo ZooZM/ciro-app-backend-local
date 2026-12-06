@@ -6,6 +6,7 @@ import { CiroFuelTransactionsRepository } from './ciro-fuel-transactions.reposit
 import type { CiroFuelTransactionDocument } from './schemas/ciro-fuel-transaction.schema';
 import { TransactionsService } from '../../transactions/transactions.service';
 import { TransactionType } from '../../transactions/enum/transaction-type.enum';
+import { toIdString } from '../mapper.utils';
 import {
   CIRO_FUEL_PAYMENT_JOB,
   CIRO_FUEL_PAYMENT_QUEUE,
@@ -53,7 +54,30 @@ export class CiroFuelTransactionsService {
     return transaction;
   }
 
+  /** Only the paying owner or the driver; anyone else gets 404. */
+  async findByIdFor(
+    id: string,
+    userId: string,
+  ): Promise<CiroFuelTransactionDocument> {
+    const transaction = await this.findById(id);
+
+    if (
+      toIdString(transaction.owner) !== userId &&
+      toIdString(transaction.driver) !== userId
+    ) {
+      throw new NotFoundException('Fuel transaction not found');
+    }
+
+    return transaction;
+  }
+
   findAllByOwnerId(ownerId: string): Promise<CiroFuelTransactionDocument[]> {
     return this.ciroFuelTransactionsRepository.findAllByOwnerId(ownerId);
+  }
+
+  findAllByDriverId(
+    driverId: string,
+  ): Promise<CiroFuelTransactionDocument[]> {
+    return this.ciroFuelTransactionsRepository.findAllByDriverId(driverId);
   }
 }

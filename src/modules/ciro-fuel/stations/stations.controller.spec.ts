@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { StationsController } from './stations.controller';
 import { StationsService } from './stations.service';
@@ -37,7 +38,11 @@ describe('StationsController', () => {
     jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       controllers: [StationsController],
-      providers: [{ provide: StationsService, useValue: stationsService }],
+      providers: [
+        { provide: StationsService, useValue: stationsService },
+        // AdminKeyGuard on the write routes is instantiated with the module.
+        { provide: ConfigService, useValue: { get: jest.fn() } },
+      ],
     }).compile();
 
     controller = module.get<StationsController>(StationsController);

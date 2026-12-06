@@ -109,6 +109,23 @@ export class OwnerDriversService {
     return this.ownerDriversRepository.addDriver(owner, driver);
   }
 
+  /** Driver ids of the owner's list; empty when the owner has none yet. */
+  async findDriverIds(ownerId: string): Promise<string[]> {
+    const ownerDrivers =
+      await this.ownerDriversRepository.findByOwnerId(ownerId);
+    return (ownerDrivers?.drivers ?? []).map(toIdString);
+  }
+
+  /** Ids of the owners whose lists include this driver. */
+  async findOwnerIds(driverId: string): Promise<string[]> {
+    const lists = await this.ownerDriversRepository.findAllByDriverId(driverId);
+    return lists.map((list) => toIdString(list.owner));
+  }
+
+  /**
+   * Removes the driver from the owner's list and from every car the owner
+   * owns, in one transaction, so a removed driver can no longer pay.
+   */
   async removeDriver(
     ownerId: string,
     driverId: string,
@@ -121,26 +138,47 @@ export class OwnerDriversService {
       throw new NotFoundException(DRIVER_NOT_ASSIGNED);
     }
 
-    const updated = await this.ownerDriversRepository.removeDriver(
-      owner,
-      driver,
-    );
+    return this.ownerDriversRepository.runInTransaction(async (session) => {
+      const updated = await this.ownerDriversRepository.removeDriver(
+        owner,
+        driver,
+        session,
+      );
 
-    if (!updated) {
-      throw new NotFoundException(OWNER_DRIVERS_NOT_FOUND);
-    }
+      if (!updated) {
+        throw new NotFoundException(OWNER_DRIVERS_NOT_FOUND);
+      }
 
-    return updated;
+      await this.ownerDriversRepository.pullDriversFromOwnerCars(
+        owner,
+        [driver],
+        session,
+      );
+
+      return updated;
+    });
   }
 
+  /** Deletes a whole list and takes its drivers off the owner's cars. */
   async remove(id: string): Promise<OwnerDriversDocument> {
-    const ownerDrivers = await this.ownerDriversRepository.delete(id);
+    return this.ownerDriversRepository.runInTransaction(async (session) => {
+      const ownerDrivers = await this.ownerDriversRepository.delete(
+        id,
+        session,
+      );
 
-    if (!ownerDrivers) {
-      throw new NotFoundException(OWNER_DRIVERS_NOT_FOUND);
-    }
+      if (!ownerDrivers) {
+        throw new NotFoundException(OWNER_DRIVERS_NOT_FOUND);
+      }
 
-    return ownerDrivers;
+      await this.ownerDriversRepository.pullDriversFromOwnerCars(
+        toIdString(ownerDrivers.owner),
+        ownerDrivers.drivers.map(toIdString),
+        session,
+      );
+
+      return ownerDrivers;
+    });
   }
 
   private async assertOwnerExists(ownerId: string): Promise<void> {

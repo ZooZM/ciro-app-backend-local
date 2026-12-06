@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Car, CarDocument, CarLean } from './schemas/car.schema';
-import { Model, Types } from 'mongoose';
+import { ClientSession, Model, Types } from 'mongoose';
 import { CreateCarDto } from './dto/create-car.dto';
 import { UpdateCarDto } from './dto/update-car.dto';
 import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
@@ -12,17 +12,29 @@ export class CarsRepository {
     @InjectModel(Car.name) private readonly carsModel: Model<CarDocument>,
   ) {}
 
-  async create(createCarDto: CreateCarDto): Promise<Car> {
+  async create(
+    createCarDto: CreateCarDto,
+    session?: ClientSession,
+  ): Promise<Car> {
     const owner = new Types.ObjectId(createCarDto.owner);
 
-    return await this.carsModel.create({ ...createCarDto, owner });
+    const [car] = await this.carsModel.create([{ ...createCarDto, owner }], {
+      session,
+    });
+    return car;
   }
 
-  async update(id: string, updateCarDto: UpdateCarDto): Promise<Car | null> {
-    return this.carsModel.findByIdAndUpdate(id, updateCarDto, {
-      runValidators: true,
-      returnDocument: 'after',
-    });
+  /** Matches on owner too, so a concurrent transfer cannot be overwritten. */
+  async updateOwned(
+    id: string,
+    ownerId: string,
+    updateCarDto: UpdateCarDto,
+  ): Promise<Car | null> {
+    return this.carsModel.findOneAndUpdate(
+      { _id: new Types.ObjectId(id), owner: new Types.ObjectId(ownerId) },
+      updateCarDto,
+      { runValidators: true, returnDocument: 'after' },
+    );
   }
 
   async findById(id: string): Promise<CarLean | null> {
@@ -37,12 +49,42 @@ export class CarsRepository {
     return this.carsModel.find({ owner: id }).lean().exec();
   }
 
+  async findAllByDriverId(driverId: string): Promise<CarLean[]> {
+    return this.carsModel
+      .find({ drivers: new Types.ObjectId(driverId) })
+      .lean()
+      .exec();
+  }
+
+  async removeDriver(
+    id: string,
+    ownerId: string,
+    driverId: string,
+  ): Promise<Car | null> {
+    return this.carsModel.findOneAndUpdate(
+      { _id: new Types.ObjectId(id), owner: new Types.ObjectId(ownerId) },
+      { $pull: { drivers: new Types.ObjectId(driverId) } },
+      { returnDocument: 'after' },
+    );
+  }
+
   async exists(id: string): Promise<{ _id: Types.ObjectId } | null> {
     return this.carsModel.exists({ _id: id });
   }
 
-  async remove(id: string): Promise<Car | null> {
-    return this.carsModel.findByIdAndDelete(id);
+  async remove(id: string, session?: ClientSession): Promise<Car | null> {
+    return this.carsModel.findByIdAndDelete(id, { session });
+  }
+
+  async removeOwned(
+    id: string,
+    ownerId: string,
+    session?: ClientSession,
+  ): Promise<Car | null> {
+    return this.carsModel.findOneAndDelete(
+      { _id: new Types.ObjectId(id), owner: new Types.ObjectId(ownerId) },
+      { session },
+    );
   }
 
   // ----------------admin----------------
