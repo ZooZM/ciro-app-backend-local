@@ -102,4 +102,25 @@ export class PaymentVerificationsRepository {
       )
       .exec();
   }
+
+  /**
+   * B-14: atomically moves the driver's open session to canceled. Returns null
+   * when it is not the driver's or is no longer open.
+   */
+  cancelOpenForDriver(
+    id: string,
+    driverId: string,
+  ): Promise<PaymentVerificationDocument | null> {
+    return this.paymentVerificationModel
+      .findOneAndUpdate(
+        {
+          _id: id,
+          driver: driverId,
+          status: { $in: ACTIVE_PAYMENT_VERIFICATION_STATUSES },
+        },
+        { $set: { status: PaymentVerificationStatus.CANCELED } },
+        { returnDocument: 'after' },
+      )
+      .exec();
+  }
 }

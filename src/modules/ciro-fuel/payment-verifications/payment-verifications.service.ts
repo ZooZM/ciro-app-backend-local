@@ -36,6 +36,8 @@ import { CreateDashboardBeforeDto } from './dto/create-dashboard-before.dto';
 import { PaymentVerificationMapper } from './mapper/payment-verification.mapper';
 import type { PaymentVerificationResponseDto } from './interface/payment-verification-response.dto';
 import { FuelErrorCode, fuelException } from '../fuel-error-codes';
+import { WalletService } from '../../wallet/wallet.service';
+import { FuelNotificationsService } from '../ciro-fuel-transactions/fuel-notifications.service';
 
 const CAR_QR_PREFIX = 'ciro-fuel:car:';
 
@@ -76,6 +78,8 @@ export class PaymentVerificationsService {
     private readonly stationsService: StationsService,
     private readonly fuelPricesService: FuelPricesService,
     private readonly ciroFuelTransactionsService: CiroFuelTransactionsService,
+    private readonly walletService: WalletService,
+    private readonly notifications: FuelNotificationsService,
   ) {}
 
   async start(
@@ -212,6 +216,45 @@ export class PaymentVerificationsService {
     );
   }
 
+  /**
+   * B-15: the start response. Adds whether the owner's wallet covers a full
+   * tank at the published price, so a driver can be warned before fueling.
+   * Only the yes/no leaves the server, never the balance. Omitted when it
+   * cannot be worked out (no price, no tank size).
+   */
+  async toStartResponse(
+    verification: PaymentVerificationDocument,
+  ): Promise<PaymentVerificationResponseDto> {
+    const dto = await this.toResponse(verification);
+    const covers = await this.ownerWalletCoversFullTank(verification);
+    return covers === undefined
+      ? dto
+      : { ...dto, ownerWalletCoversFullTank: covers };
+  }
+
+  private async ownerWalletCoversFullTank(
+    verification: PaymentVerificationDocument,
+  ): Promise<boolean | undefined> {
+    try {
+      const [car, prices] = await Promise.all([
+        this.carsService.findById(referencedId(verification.car)),
+        this.fuelPricesService.getCurrent(),
+      ]);
+      if (!car || !prices || !car.fuelType || !(car.tankCapacity > 0)) {
+        return undefined;
+      }
+      const unitPrice = prices[car.fuelType];
+      if (!Number.isFinite(unitPrice) || unitPrice <= 0) return undefined;
+      const fullTankCents = totalCents(car.tankCapacity, unitPrice);
+      const wallet = await this.walletService.findUserWallet(
+        referencedId(car.owner),
+      );
+      return (wallet?.balanceHalalas ?? 0) >= fullTankCents;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Response DTO with the linked fuel transaction when there is one (B-02). */
   async toResponse(
     verification: PaymentVerificationDocument,
@@ -275,6 +318,40 @@ export class PaymentVerificationsService {
       );
     }
     return verification;
+  }
+
+  /**
+   * B-14: the driver abandons an open session. Already canceled is a no-op
+   * (idempotent); accepted, rejected or expired sessions cannot be canceled.
+   */
+  async cancel(
+    id: string,
+    driverId: string,
+  ): Promise<PaymentVerificationDocument> {
+    const verification = await this.get(id, driverId);
+    if (verification.status === PaymentVerificationStatus.CANCELED) {
+      return verification;
+    }
+    const canceled =
+      await this.paymentVerificationsRepository.cancelOpenForDriver(
+        id,
+        driverId,
+      );
+    if (canceled) return canceled;
+    const current = await this.get(id, driverId);
+    if (current.status === PaymentVerificationStatus.CANCELED) return current;
+    if (current.status === PaymentVerificationStatus.EXPIRED) {
+      throw fuelException(
+        GoneException,
+        FuelErrorCode.SESSION_EXPIRED,
+        'Payment verification session expired',
+      );
+    }
+    throw fuelException(
+      ConflictException,
+      FuelErrorCode.SESSION_COMPLETE,
+      'Payment verification is already complete',
+    );
   }
 
   async uploadDashboardBefore(
@@ -511,6 +588,8 @@ export class PaymentVerificationsService {
     if (updated) {
       if (updated.status === PaymentVerificationStatus.ACCEPTED) {
         await this.ensureFuelTransaction(updated, driverId);
+      } else if (updated.status === PaymentVerificationStatus.REJECTED) {
+        await this.notifications.sessionRejected(updated);
       }
 
       return updated;

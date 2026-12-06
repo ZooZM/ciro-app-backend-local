@@ -43,8 +43,15 @@ describe('paymentVerificationsController', () => {
       uploadPumpReading: jest.fn(),
       uploadDashboardAfter: jest.fn(),
       complete: jest.fn(),
+      cancel: jest.fn(),
       toResponse: jest.fn((v: never) =>
         Promise.resolve(PaymentVerificationMapper.toResponseDto(v)),
+      ),
+      toStartResponse: jest.fn((v: never) =>
+        Promise.resolve({
+          ...PaymentVerificationMapper.toResponseDto(v),
+          ownerWalletCoversFullTank: true,
+        }),
       ),
       findActiveForDriver: jest.fn(),
     };
@@ -67,10 +74,28 @@ describe('paymentVerificationsController', () => {
     const request = { user: { userId: '507f1f77bcf86cd799439011' } };
     service.start.mockResolvedValue(verification);
 
-    await expect(controller.start(request, dto)).resolves.toEqual(
-      PaymentVerificationMapper.toResponseDto(verification),
-    );
+    await expect(controller.start(request, dto)).resolves.toEqual({
+      ...PaymentVerificationMapper.toResponseDto(verification),
+      ownerWalletCoversFullTank: true,
+    });
     expect(service.start).toHaveBeenCalledWith(request.user.userId, dto);
+  });
+
+  it('cancels the open session for the authenticated driver', async () => {
+    const request = { user: { userId: '507f1f77bcf86cd799439013' } };
+    const canceled = {
+      ...verification,
+      status: PaymentVerificationStatus.CANCELED,
+    };
+    service.cancel.mockResolvedValue(canceled);
+
+    await expect(
+      controller.cancel(request, verification._id.toString()),
+    ).resolves.toEqual(PaymentVerificationMapper.toResponseDto(canceled));
+    expect(service.cancel).toHaveBeenCalledWith(
+      verification._id.toString(),
+      request.user.userId,
+    );
   });
 
   it('maps a verification fetched for the authenticated driver', async () => {

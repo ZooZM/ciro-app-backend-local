@@ -45,4 +45,6 @@ export interface PaymentVerificationResponseDto {
     after?: DashboardReadingResponse;
   };
   fuelTransaction?: FuelTransactionRefResponse;
+  /** B-15, start response only. A yes/no; the balance is never returned. */
+  ownerWalletCoversFullTank?: boolean;
 }

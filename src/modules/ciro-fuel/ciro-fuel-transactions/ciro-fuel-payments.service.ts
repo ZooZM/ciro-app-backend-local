@@ -10,6 +10,7 @@ import { CIRO_FUEL_TRANSFER_PROVIDER } from './payment-transfer.provider';
 import type { CiroFuelTransferProvider } from './payment-transfer.provider';
 import { PaymentFailureReason } from './enum/payment-failure-reason.enum';
 import { CIRO_FUEL_PAYMENT_PROCESSING_LEASE_MS } from './ciro-fuel-payment.constants';
+import { FuelNotificationsService } from './fuel-notifications.service';
 
 function referenceId(value: unknown): string {
   if (value instanceof Types.ObjectId) return value.toHexString();
@@ -33,6 +34,7 @@ export class CiroFuelPaymentsService {
     private readonly paymentWallet: CiroFuelPaymentWalletService,
     @Inject(CIRO_FUEL_TRANSFER_PROVIDER)
     private readonly transferProvider: CiroFuelTransferProvider,
+    private readonly notifications: FuelNotificationsService,
   ) {}
 
   /**
@@ -52,10 +54,11 @@ export class CiroFuelPaymentsService {
     // Wallets and the transfer provider use integer minor currency units.
     const amountMinor = toCents(transaction.amountPaid);
     if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
-      await this.ciroFuelransactionsRepository.markPaymentFailed(
+      const failed = await this.ciroFuelransactionsRepository.markPaymentFailed(
         transactionId,
         PaymentFailureReason.TRANSFER_ERROR,
       );
+      if (failed) await this.notifications.paymentFailed(failed);
       this.logger.error(
         `Transaction ${transactionId} has an invalid payment amount`,
       );
@@ -75,10 +78,12 @@ export class CiroFuelPaymentsService {
     } catch (error) {
       if (error instanceof InsufficientFuelWalletBalanceException) {
         // Insufficient funds is a terminal business outcome, not a retryable error.
-        await this.ciroFuelransactionsRepository.markPaymentFailed(
-          transactionId,
-          PaymentFailureReason.INSUFFICIENT_BALANCE,
-        );
+        const failed =
+          await this.ciroFuelransactionsRepository.markPaymentFailed(
+            transactionId,
+            PaymentFailureReason.INSUFFICIENT_BALANCE,
+          );
+        if (failed) await this.notifications.paymentFailed(failed);
         return;
       }
       // Let BullMQ retry unexpected failures after making the transaction claimable.
@@ -150,5 +155,6 @@ export class CiroFuelPaymentsService {
         'Transaction changed while recording payment completion',
       );
     }
+    await this.notifications.paymentCompleted(completed);
   }
 }

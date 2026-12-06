@@ -11,6 +11,7 @@ import { PaymentVerificationStageGuard } from './guards/payment-verification-sta
 import { CarsModule } from '../cars/cars.module';
 import { FuelPricesModule } from '../fuel-prices/fuel-prices.module';
 import { StationsModule } from '../stations/stations.module';
+import { WalletModule } from '../../wallet/wallet.module';
 import { CiroFuelTransactionsModule } from '../ciro-fuel-transactions/ciro-fuel-transactions.module';
 
 @Module({
@@ -22,6 +23,7 @@ import { CiroFuelTransactionsModule } from '../ciro-fuel-transactions/ciro-fuel-
     StationsModule,
     FuelPricesModule,
     CiroFuelTransactionsModule,
+    WalletModule,
   ],
   controllers: [paymentVerificationsController],
   providers: [

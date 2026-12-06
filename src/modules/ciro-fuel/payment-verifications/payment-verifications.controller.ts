@@ -83,7 +83,7 @@ export class paymentVerificationsController {
   ) {
     return this.paymentVerificationsService
       .start(req.user.userId, dto)
-      .then((v) => this.paymentVerificationsService.toResponse(v));
+      .then((v) => this.paymentVerificationsService.toStartResponse(v));
   }
 
   // Declared before ':id' so "active" is not read as an id (B-13).
@@ -187,6 +187,15 @@ export class paymentVerificationsController {
   ) {
     return this.paymentVerificationsService
       .uploadDashboardAfter(id, req.user.userId, dto, file)
+      .then((v) => this.paymentVerificationsService.toResponse(v));
+  }
+
+  // B-14: the driver abandons an open session.
+  @Post(':id/cancel')
+  @HttpCode(HttpStatus.OK)
+  async cancel(@Request() req: AuthenticatedRequest, @Param('id') id: string) {
+    return this.paymentVerificationsService
+      .cancel(id, req.user.userId)
       .then((v) => this.paymentVerificationsService.toResponse(v));
   }
 

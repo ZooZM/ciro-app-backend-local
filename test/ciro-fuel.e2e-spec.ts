@@ -499,6 +499,76 @@ describe('Ciro Fuel session (e2e)', () => {
     expect(await txModel.countDocuments({ paymentVerification: id })).toBe(1);
   }, 60_000);
 
+  describe('cancel (B-14) and wallet hint (B-15)', () => {
+    it('cancel frees the car, is idempotent, and is final sessions-only 409', async () => {
+      const me = await createUser(t.app, 'Cancel owner');
+      const car = await newCar({ owner: me.id }, undefined, me);
+      const started = await start(me, car.tag).expect(201);
+      const id = (started.body.data as { id: string }).id;
+
+      // A second start is blocked while the session is open.
+      await start(me, car.tag).expect(409);
+
+      const canceled = await request(server)
+        .post(`/payment-verification/${id}/cancel`)
+        .set(me.auth)
+        .expect(200);
+      expect(canceled.body.data.status).toBe('canceled');
+      // Again: same answer.
+      await request(server)
+        .post(`/payment-verification/${id}/cancel`)
+        .set(me.auth)
+        .expect(200);
+      // No longer the open session, and the car can start again.
+      await request(server)
+        .get('/payment-verification/active')
+        .set(me.auth)
+        .expect(200)
+        .expect((r) => expect(r.body.data).toBeNull());
+      const again = await start(me, car.tag).expect(201);
+      const id2 = (again.body.data as { id: string }).id;
+      expect(id2).not.toBe(id);
+
+      // Only the session's driver can cancel it.
+      await request(server)
+        .post(`/payment-verification/${id2}/cancel`)
+        .set(stranger.auth)
+        .expect(404);
+
+      // A finished session cannot be canceled.
+      await runToAfter(me, id2);
+      await request(server)
+        .post(`/payment-verification/${id2}/complete`)
+        .set(me.auth)
+        .expect(200);
+      await request(server)
+        .post(`/payment-verification/${id2}/cancel`)
+        .set(me.auth)
+        .expect(409)
+        .expect((r) => expect(r.body.error).toBe('FUEL_SESSION_COMPLETE'));
+    }, 60_000);
+
+    it('start says whether the owner wallet covers a full tank, never the balance', async () => {
+      const small = await newCar({ tankCapacity: 1 });
+      const ok = await start(owner, small.tag).expect(201);
+      expect(ok.body.data.ownerWalletCoversFullTank).toBe(true);
+      expect(JSON.stringify(ok.body)).not.toMatch(/balance/i);
+
+      const poor = await createUser(t.app, 'Hint poor owner');
+      const car = await newCar({ owner: poor.id }, undefined, poor);
+      const low = await start(poor, car.tag).expect(201);
+      expect(low.body.data.ownerWalletCoversFullTank).toBe(false);
+
+      // Only the start response carries it.
+      const id = (low.body.data as { id: string }).id;
+      const got = await request(server)
+        .get(`/payment-verification/${id}`)
+        .set(poor.auth)
+        .expect(200);
+      expect(got.body.data).not.toHaveProperty('ownerWalletCoversFullTank');
+    }, 60_000);
+  });
+
   describe('auth and ownership (B-03)', () => {
     it('401 without a JWT on every fuel area', async () => {
       const car = await newCar();

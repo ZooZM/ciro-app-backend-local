@@ -16,11 +16,18 @@ import { CiroFuelPaymentWalletService } from './ciro-fuel-payment-wallet.service
 import { CiroFuelPaymentsProcessor } from './ciro-fuel-payments.processor';
 import { CIRO_FUEL_TRANSFER_PROVIDER } from './payment-transfer.provider';
 import { MockCardTransferProvider } from './mock-card-transfer.provider';
+import { FuelNotificationsService } from './fuel-notifications.service';
+import { NotificationsModule } from '../../notifications/notifications.module';
+import { UsersModule } from '../../users/users.module';
+import { CarsModule } from '../cars/cars.module';
 
 @Module({
   imports: [
     TransactionsModule,
     WalletModule,
+    NotificationsModule,
+    UsersModule,
+    CarsModule,
     BullModule.registerQueue({ name: CIRO_FUEL_PAYMENT_QUEUE }),
     MongooseModule.forFeature([
       {
@@ -36,11 +43,12 @@ import { MockCardTransferProvider } from './mock-card-transfer.provider';
     CiroFuelPaymentWalletService,
     CiroFuelPaymentsService,
     CiroFuelPaymentsProcessor,
+    FuelNotificationsService,
     {
       provide: CIRO_FUEL_TRANSFER_PROVIDER,
       useClass: MockCardTransferProvider,
     },
   ],
-  exports: [CiroFuelTransactionsService],
+  exports: [CiroFuelTransactionsService, FuelNotificationsService],
 })
 export class CiroFuelTransactionsModule {}

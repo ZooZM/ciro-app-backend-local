@@ -19,6 +19,8 @@ import { CarsService } from '../cars/cars.service';
 import { FuelPricesService } from '../fuel-prices/fuel-prices.service';
 import { StationsService } from '../stations/stations.service';
 import { CiroFuelTransactionsService } from '../ciro-fuel-transactions/ciro-fuel-transactions.service';
+import { FuelNotificationsService } from '../ciro-fuel-transactions/fuel-notifications.service';
+import { WalletService } from '../../wallet/wallet.service';
 import type {
   PaymentVerification,
   PaymentVerificationDocument,
@@ -41,6 +43,8 @@ describe('PaymentVerificationsService', () => {
     create: jest.Mock;
     findByPaymentVerification: jest.Mock;
   };
+  let walletService: { findUserWallet: jest.Mock };
+  let notifications: { sessionRejected: jest.Mock };
   let lastUpdate: Partial<PaymentVerification> | undefined;
 
   const driverId = '507f1f77bcf86cd799439011';
@@ -106,6 +110,7 @@ describe('PaymentVerificationsService', () => {
         ),
       findById: jest.fn(),
       findActiveForDriver: jest.fn().mockResolvedValue(null),
+      cancelOpenForDriver: jest.fn(),
       updateForDriverAtStatus: jest
         .fn()
         .mockImplementation(
@@ -144,6 +149,13 @@ describe('PaymentVerificationsService', () => {
       findByPaymentVerification: jest.fn().mockResolvedValue(null),
     };
 
+    walletService = {
+      findUserWallet: jest
+        .fn()
+        .mockResolvedValue({ balanceHalalas: 1_000_000 }),
+    };
+    notifications = { sessionRejected: jest.fn().mockResolvedValue(undefined) };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         PaymentVerificationsService,
@@ -155,6 +167,8 @@ describe('PaymentVerificationsService', () => {
           provide: CiroFuelTransactionsService,
           useValue: ciroFuelTransactionsService,
         },
+        { provide: WalletService, useValue: walletService },
+        { provide: FuelNotificationsService, useValue: notifications },
       ],
     }).compile();
 
@@ -503,6 +517,131 @@ describe('PaymentVerificationsService', () => {
         verification(PaymentVerificationStatus.ACCEPTED),
       );
       expect(dto.fuelTransaction?.failureReason).toBeNull();
+    });
+  });
+
+  describe('cancel (B-14)', () => {
+    const open = () =>
+      verification(PaymentVerificationStatus.DASHBOARD_BEFORE_FUELING);
+
+    it("cancels the driver's open session", async () => {
+      repository.findByIdForDriver.mockResolvedValue(open());
+      repository.cancelOpenForDriver.mockResolvedValue(
+        verification(PaymentVerificationStatus.CANCELED),
+      );
+      const result = await service.cancel(verificationId, driverId);
+      expect(result.status).toBe(PaymentVerificationStatus.CANCELED);
+      expect(repository.cancelOpenForDriver).toHaveBeenCalledWith(
+        verificationId,
+        driverId,
+      );
+    });
+
+    it('is idempotent for an already canceled session', async () => {
+      repository.findByIdForDriver.mockResolvedValue(
+        verification(PaymentVerificationStatus.CANCELED),
+      );
+      const result = await service.cancel(verificationId, driverId);
+      expect(result.status).toBe(PaymentVerificationStatus.CANCELED);
+      expect(repository.cancelOpenForDriver).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      PaymentVerificationStatus.ACCEPTED,
+      PaymentVerificationStatus.REJECTED,
+    ])('answers 409 SESSION_COMPLETE for %s', async (status) => {
+      repository.findByIdForDriver.mockResolvedValue(verification(status));
+      repository.cancelOpenForDriver.mockResolvedValue(null);
+      await expect(
+        service.cancel(verificationId, driverId),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ error: 'FUEL_SESSION_COMPLETE' }),
+      });
+    });
+
+    it('answers 410 for an expired session', async () => {
+      repository.findByIdForDriver.mockResolvedValue(
+        verification(PaymentVerificationStatus.EXPIRED),
+      );
+      repository.cancelOpenForDriver.mockResolvedValue(null);
+      await expect(
+        service.cancel(verificationId, driverId),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ error: 'FUEL_SESSION_EXPIRED' }),
+      });
+    });
+
+    it("answers 404 for someone else's session", async () => {
+      repository.findByIdForDriver.mockResolvedValue(null);
+      await expect(
+        service.cancel(verificationId, driverId),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(repository.cancelOpenForDriver).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('owner wallet covers a full tank (B-15)', () => {
+    // 60 L × 2.18 = 130.80 SAR = 13,080 halalas.
+    const started = () => verification(PaymentVerificationStatus.NFC_SCANNED);
+
+    it('is true when the balance covers it, and never returns the balance', async () => {
+      walletService.findUserWallet.mockResolvedValue({
+        balanceHalalas: 13_080,
+      });
+      const dto = await service.toStartResponse(started());
+      expect(dto.ownerWalletCoversFullTank).toBe(true);
+      expect(JSON.stringify(dto)).not.toContain('13080');
+      expect(JSON.stringify(dto)).not.toContain('balance');
+    });
+
+    it('is false when it falls one halala short', async () => {
+      walletService.findUserWallet.mockResolvedValue({
+        balanceHalalas: 13_079,
+      });
+      const dto = await service.toStartResponse(started());
+      expect(dto.ownerWalletCoversFullTank).toBe(false);
+    });
+
+    it('is false when the owner has no wallet yet', async () => {
+      walletService.findUserWallet.mockResolvedValue(null);
+      const dto = await service.toStartResponse(started());
+      expect(dto.ownerWalletCoversFullTank).toBe(false);
+    });
+
+    it('is left out when prices are unavailable', async () => {
+      fuelPricesService.getCurrent.mockResolvedValue(null);
+      const dto = await service.toStartResponse(started());
+      expect(dto).not.toHaveProperty('ownerWalletCoversFullTank');
+    });
+
+    it('is left out when the wallet lookup fails', async () => {
+      walletService.findUserWallet.mockRejectedValue(new Error('down'));
+      const dto = await service.toStartResponse(started());
+      expect(dto).not.toHaveProperty('ownerWalletCoversFullTank');
+    });
+
+    it('is not on other responses', async () => {
+      const dto = await service.toResponse(started());
+      expect(dto).not.toHaveProperty('ownerWalletCoversFullTank');
+    });
+  });
+
+  describe('rejection push (B-11)', () => {
+    it('tells the owner when a session is rejected', async () => {
+      repository.findByIdForDriver.mockResolvedValue(
+        verification(PaymentVerificationStatus.DASHBOARD_AFTER_FUELING, {
+          fuelType: FuelTypes.DIESEL,
+          unitPrice: 1.15,
+          totalAmount: 47.38,
+        }),
+      );
+      await service.complete(verificationId, driverId);
+      expect(notifications.sessionRejected).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not push for an accepted session', async () => {
+      await service.complete(verificationId, driverId);
+      expect(notifications.sessionRejected).not.toHaveBeenCalled();
     });
   });
 
