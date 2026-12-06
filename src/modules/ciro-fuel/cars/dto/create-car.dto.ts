@@ -12,6 +12,7 @@ import {
 } from 'class-validator';
 import { VehicleCategory } from '../enum/vehicle-category.enum';
 import { FuelTypes } from '../../fuel-prices/enum/fuel-types-enum';
+import { OwnershipCategory } from '../enum/ownership-category.enum';
 
 // Latin letters, e.g. "ABC 1234", "ABC1234", "A B C 123"
 // const KSA_PLATE_LATIN = /^[ABJDRSXTEGKLZNHUV]{3}\d{1,4}$/;
@@ -64,5 +65,10 @@ export class CreateCarDto {
   owner: string;
 
   @IsNumber()
+  @Min(1)
   tankCapacity: number;
+
+  @IsEnum(OwnershipCategory)
+  @IsOptional()
+  ownershipCategory?: OwnershipCategory;
 }

@@ -45,6 +45,10 @@ export class CarOwnershipsRepository {
     return this.carOwnershipsModel.findByIdAndDelete(id);
   }
 
+  async findById(id: string): Promise<CarOwnership | null> {
+    return this.carOwnershipsModel.findById(id).lean().exec();
+  }
+
   async findAllByOwnerId(ownerId: string): Promise<CarOwnershipDocument[]> {
     return this.carOwnershipsModel.find({ owner: ownerId });
   }

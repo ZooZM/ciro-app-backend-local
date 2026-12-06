@@ -8,7 +8,10 @@ import {
   Put,
   UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
+import { Self, SelfGuard } from '../guards/self.guard';
 import { AdminKeyGuard } from '../../../common/guards/admin-key.guard';
+import { CarMemberGuard, CarOwnerGuard } from '../guards/resource-guards';
 import { CarsService } from './cars.service';
 import { CreateCarDto } from './dto/create-car.dto';
 import { UpdateCarDto } from './dto/update-car.dto';
@@ -19,6 +22,8 @@ import { CarMapper } from './mapper/car.mapper';
 export class CarsController {
   constructor(private readonly carsService: CarsService) {}
 
+  @UseGuards(JwtAuthGuard, SelfGuard)
+  @Self('body', 'owner')
   @Post()
   async create(@Body() createCarDto: CreateCarDto) {
     const car = await this.carsService.create(createCarDto);
@@ -34,24 +39,29 @@ export class CarsController {
     return CarMapper.toCarSummaryResponseDto(car);
   }
 
+  @UseGuards(JwtAuthGuard, SelfGuard)
+  @Self('param', 'id')
   @Get('owner/:id')
   async findAllByOwnerId(@Param('id') id: string) {
     const cars = await this.carsService.findAllByOwnerId(id);
     return cars.map(CarMapper.toResponseDto);
   }
 
+  @UseGuards(JwtAuthGuard, CarMemberGuard)
   @Get(':id')
   async findById(@Param('id') id: string) {
     const car = await this.carsService.findById(id);
     return CarMapper.toResponseDto(car);
   }
 
+  @UseGuards(JwtAuthGuard, CarOwnerGuard)
   @Put(':id')
   async update(@Param('id') id: string, @Body() updateCarDto: UpdateCarDto) {
     const car = await this.carsService.update(id, updateCarDto);
     return CarMapper.toResponseDto(car);
   }
 
+  @UseGuards(JwtAuthGuard, CarOwnerGuard)
   @Delete(':id')
   async remove(@Param('id') id: string) {
     const car = await this.carsService.remove(id);
@@ -60,6 +70,7 @@ export class CarsController {
 
   // ----------------admin----------------
 
+  @UseGuards(AdminKeyGuard)
   @Put('admin/:id')
   async adminUpdate(
     @Param('id') id: string,

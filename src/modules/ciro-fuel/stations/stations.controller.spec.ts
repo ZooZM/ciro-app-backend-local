@@ -1,3 +1,4 @@
+import { allowAllGuards } from '../guards/testing';
 import { Test, TestingModule } from '@nestjs/testing';
 import { StationsController } from './stations.controller';
 import { StationsService } from './stations.service';
@@ -35,10 +36,12 @@ describe('StationsController', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
-    const module: TestingModule = await Test.createTestingModule({
-      controllers: [StationsController],
-      providers: [{ provide: StationsService, useValue: stationsService }],
-    }).compile();
+    const module: TestingModule = await allowAllGuards(
+      Test.createTestingModule({
+        controllers: [StationsController],
+        providers: [{ provide: StationsService, useValue: stationsService }],
+      }),
+    ).compile();
 
     controller = module.get<StationsController>(StationsController);
   });

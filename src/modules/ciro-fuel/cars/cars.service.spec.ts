@@ -1,4 +1,7 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { CarSchema } from './schemas/car.schema';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { UsersService } from '../../users/users.service';
@@ -8,8 +11,13 @@ import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
 import { CreateCarDto } from './dto/create-car.dto';
 import { UpdateCarDto } from './dto/update-car.dto';
 import { VehicleCategory } from './enum/vehicle-category.enum';
+import { OwnershipCategory } from './enum/ownership-category.enum';
 import { Car } from './schemas/car.schema';
 import { FuelTypes } from '../fuel-prices/enum/fuel-types-enum';
+
+jest.mock('@nestjs/mapped-types', () => ({
+  PartialType: (Base: new () => object) => class extends Base {},
+}));
 
 describe('CarsService', () => {
   let service: CarsService;
@@ -18,6 +26,7 @@ describe('CarsService', () => {
     findAllByOwnerId: jest.Mock;
     findById: jest.Mock;
     findActiveByNfcId: jest.Mock;
+    hasOpenSession: jest.Mock;
     update: jest.Mock;
     remove: jest.Mock;
     adminUpdate: jest.Mock;
@@ -39,6 +48,7 @@ describe('CarsService', () => {
     owner: new Types.ObjectId(ownerId),
     isGpsEnabled: false,
     tankCapacity: 60,
+    ownershipCategory: OwnershipCategory.PRIVATE,
     createdAt: now,
     updatedAt: now,
   };
@@ -60,6 +70,8 @@ describe('CarsService', () => {
       create: jest.fn(),
       findAllByOwnerId: jest.fn(),
       findById: jest.fn(),
+      findActiveByNfcId: jest.fn(),
+      hasOpenSession: jest.fn().mockResolvedValue(false),
       update: jest.fn(),
       remove: jest.fn(),
       adminUpdate: jest.fn(),
@@ -213,6 +225,135 @@ describe('CarsService', () => {
         error: 'FUEL_CAR_NOT_FOUND',
         message: 'Car not found',
       });
+    });
+  });
+
+  describe('B-17 ownership category', () => {
+    it('is an enum and defaults to private', () => {
+      const path = CarSchema.path('ownershipCategory') as unknown as {
+        options: { enum: unknown; default: unknown };
+      };
+      expect(path.options.enum).toEqual(OwnershipCategory);
+      expect(path.options.default).toBe(OwnershipCategory.PRIVATE);
+    });
+
+    it('the create DTO rejects an unknown category', async () => {
+      const dto = plainToInstance(CreateCarDto, {
+        ...createCarDto,
+        licensePlate: 'ABJ1234',
+        ownershipCategory: 'company',
+      });
+      const errors = await validate(dto);
+      expect(errors.map((e) => e.property)).toContain('ownershipCategory');
+    });
+
+    it('the create DTO accepts a known category and none', async () => {
+      for (const ownershipCategory of [OwnershipCategory.FAMILY, undefined]) {
+        const dto = plainToInstance(CreateCarDto, {
+          ...createCarDto,
+          licensePlate: 'ABJ1234',
+          ownershipCategory,
+        });
+        expect(await validate(dto)).toHaveLength(0);
+      }
+    });
+  });
+
+  describe('B-18 plate and tank', () => {
+    const duplicate = Object.assign(new Error('E11000'), {
+      code: 11000,
+      keyPattern: { plateKey: 1 },
+    });
+
+    it('a duplicate plate on create is 409 FUEL_PLATE_TAKEN', async () => {
+      usersService.exists.mockResolvedValue(true);
+      carsRepository.create.mockRejectedValue(duplicate);
+
+      const err = await service.create(createCarDto).catch((e) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        error: 'FUEL_PLATE_TAKEN',
+      });
+    });
+
+    it('a duplicate plate on update is 409 FUEL_PLATE_TAKEN', async () => {
+      carsRepository.update.mockRejectedValue(duplicate);
+
+      const err = await service
+        .update('car-id', { licensePlate: 'ABJ1234' })
+        .catch((e) => e);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        error: 'FUEL_PLATE_TAKEN',
+      });
+    });
+
+    it('other database errors pass through', async () => {
+      usersService.exists.mockResolvedValue(true);
+      const boom = new Error('connection lost');
+      carsRepository.create.mockRejectedValue(boom);
+
+      await expect(service.create(createCarDto)).rejects.toBe(boom);
+    });
+
+    it('a duplicate on another unique field is not a plate error', async () => {
+      const other = Object.assign(new Error('E11000'), {
+        code: 11000,
+        keyPattern: { nfcId: 1 },
+      });
+      carsRepository.adminUpdate.mockRejectedValue(other);
+
+      await expect(service.adminUpdate('car-id', { nfcId: 'X' })).rejects.toBe(
+        other,
+      );
+    });
+
+    it('tankCapacity below 1 is a validation error', async () => {
+      for (const tankCapacity of [0, 0.5, -3]) {
+        const dto = plainToInstance(CreateCarDto, {
+          ...createCarDto,
+          licensePlate: 'ABJ1234',
+          tankCapacity,
+        });
+        const errors = await validate(dto);
+        expect(errors.map((e) => e.property)).toContain('tankCapacity');
+      }
+      const ok = plainToInstance(CreateCarDto, {
+        ...createCarDto,
+        licensePlate: 'ABJ1234',
+        tankCapacity: 1,
+      });
+      expect(await validate(ok)).toHaveLength(0);
+    });
+
+    it('the schema also enforces a tank of at least 1', () => {
+      const path = CarSchema.path('tankCapacity') as unknown as {
+        options: { min: number };
+      };
+      expect(path.options.min).toBe(1);
+    });
+  });
+
+  describe('B-18 delete', () => {
+    it('is refused with 409 FUEL_CAR_SESSION_ACTIVE during an open session', async () => {
+      carsRepository.hasOpenSession.mockResolvedValue(true);
+
+      const err = await service.remove('car-id').catch((e) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        error: 'FUEL_CAR_SESSION_ACTIVE',
+      });
+      expect(carsRepository.remove).not.toHaveBeenCalled();
+    });
+
+    it('only counts sessions not idle past the TTL', async () => {
+      carsRepository.remove.mockResolvedValue(car);
+      await service.remove('car-id');
+
+      const [, notIdleSince] = carsRepository.hasOpenSession.mock.calls[0] as [
+        string,
+        Date,
+      ];
+      expect(notIdleSince.getTime()).toBeLessThan(Date.now());
     });
   });
 });

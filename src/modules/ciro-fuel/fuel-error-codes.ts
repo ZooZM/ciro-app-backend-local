@@ -17,6 +17,7 @@ export const FuelErrorCode = {
   TANK_LEVEL_TOO_HIGH: 'FUEL_TANK_LEVEL_TOO_HIGH',
   PRICES_UNAVAILABLE: 'FUEL_PRICES_UNAVAILABLE',
   NOT_FOUND: 'FUEL_NOT_FOUND',
+  PLATE_TAKEN: 'FUEL_PLATE_TAKEN',
 } as const;
 
 export type FuelErrorCodeValue =

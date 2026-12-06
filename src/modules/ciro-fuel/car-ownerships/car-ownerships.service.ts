@@ -26,6 +26,12 @@ export class CarOwnershipsService {
     return this.carOwnershipsRepository.create(createCarOwnershipDto);
   }
 
+  async findById(id: string): Promise<CarOwnership> {
+    const ownership = await this.carOwnershipsRepository.findById(id);
+    if (!ownership) throw new NotFoundException('Car ownership not found');
+    return ownership;
+  }
+
   async findAllByOwnerId(ownerId: string): Promise<CarOwnership[]> {
     return this.carOwnershipsRepository.findAllByOwnerId(ownerId);
   }

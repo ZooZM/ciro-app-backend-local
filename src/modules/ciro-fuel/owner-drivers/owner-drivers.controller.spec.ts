@@ -1,3 +1,4 @@
+import { allowAllGuards } from '../guards/testing';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { CreateOwnerDriversDto } from './dto/create-owner-drivers.dto';
@@ -48,12 +49,14 @@ describe('OwnerDriversController', () => {
       remove: jest.fn().mockResolvedValue(ownerDrivers),
     };
 
-    const module: TestingModule = await Test.createTestingModule({
-      controllers: [OwnerDriversController],
-      providers: [
-        { provide: OwnerDriversService, useValue: ownerDriversService },
-      ],
-    }).compile();
+    const module: TestingModule = await allowAllGuards(
+      Test.createTestingModule({
+        controllers: [OwnerDriversController],
+        providers: [
+          { provide: OwnerDriversService, useValue: ownerDriversService },
+        ],
+      }),
+    ).compile();
 
     controller = module.get<OwnerDriversController>(OwnerDriversController);
   });

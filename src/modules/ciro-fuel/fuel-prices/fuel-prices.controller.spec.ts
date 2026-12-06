@@ -1,3 +1,4 @@
+import { allowAllGuards } from '../guards/testing';
 import { Test, TestingModule } from '@nestjs/testing';
 import { FuelPricesController } from './fuel-prices.controller';
 import { FuelPricesService } from './fuel-prices.service';
@@ -36,10 +37,14 @@ describe('FuelPricesController', () => {
       update: jest.fn(),
     };
 
-    const module: TestingModule = await Test.createTestingModule({
-      controllers: [FuelPricesController],
-      providers: [{ provide: FuelPricesService, useValue: fuelPricesService }],
-    }).compile();
+    const module: TestingModule = await allowAllGuards(
+      Test.createTestingModule({
+        controllers: [FuelPricesController],
+        providers: [
+          { provide: FuelPricesService, useValue: fuelPricesService },
+        ],
+      }),
+    ).compile();
 
     controller = module.get<FuelPricesController>(FuelPricesController);
   });

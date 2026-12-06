@@ -8,6 +8,7 @@ import {
 } from '../interface/car-response.dto';
 import { Car } from '../schemas/car.schema';
 import { toIdString } from '../../mapper.utils';
+import { OwnershipCategory } from '../enum/ownership-category.enum';
 
 export class CarMapper {
   static toResponseDto(entity: Car): CarResponseDto {
@@ -20,6 +21,7 @@ export class CarMapper {
       fuelType: entity.fuelType,
       lifeTimeKilometers: entity.lifeTimeKilometers,
       tankCapacity: entity.tankCapacity,
+      ownershipCategory: entity.ownershipCategory ?? OwnershipCategory.PRIVATE,
       image: entity.image,
       isActive: entity.isActive,
       driverIds: entity.drivers?.map(toIdString) ?? [],
@@ -43,6 +45,7 @@ export class CarMapper {
       fuelType: entity.fuelType,
       lifeTimeKilometers: entity.lifeTimeKilometers,
       tankCapacity: entity.tankCapacity,
+      ownershipCategory: entity.ownershipCategory ?? OwnershipCategory.PRIVATE,
       image: entity.image,
       isActive: entity.isActive,
       isGpsEnabled: entity.isGpsEnabled,
@@ -89,6 +92,7 @@ export class CarMapper {
       fuelType: entity.fuelType,
       lifeTimeKilometers: entity.lifeTimeKilometers,
       tankCapacity: entity.tankCapacity,
+      ownershipCategory: entity.ownershipCategory,
       image: entity.image,
       isActive: entity.isActive,
     };

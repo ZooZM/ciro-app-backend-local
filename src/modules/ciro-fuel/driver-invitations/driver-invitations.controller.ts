@@ -6,7 +6,16 @@ import {
   Param,
   Post,
   Put,
+  UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
+import { AdminKeyGuard } from '../../../common/guards/admin-key.guard';
+import { Self, SelfGuard } from '../guards/self.guard';
+import {
+  InvitationDriverGuard,
+  InvitationOwnerGuard,
+  InvitationPartyGuard,
+} from '../guards/resource-guards';
 import { DriverInvitationsService } from './driver-invitations.service';
 import { CreateDriverInvitationDto } from './dto/create-driver-invitation.dto';
 import { DriverInvitationMapper } from './mapper/driver-invitation.mapper';
@@ -17,6 +26,8 @@ export class DriverInvitationsController {
     private readonly driverInvitationsService: DriverInvitationsService,
   ) {}
 
+  @UseGuards(JwtAuthGuard, SelfGuard)
+  @Self('body', 'owner')
   @Post()
   async create(@Body() createDriverInvitationDto: CreateDriverInvitationDto) {
     const invitation = await this.driverInvitationsService.create(
@@ -25,6 +36,7 @@ export class DriverInvitationsController {
     return DriverInvitationMapper.toResponseDto(invitation);
   }
 
+  @UseGuards(AdminKeyGuard)
   @Get()
   async findAll() {
     const invitations = await this.driverInvitationsService.findAll();
@@ -33,22 +45,26 @@ export class DriverInvitationsController {
     );
   }
 
+  @UseGuards(JwtAuthGuard, InvitationPartyGuard)
   @Get(':id')
   async findOne(@Param('id') id: string) {
     const invitation = await this.driverInvitationsService.findOne(id);
     return DriverInvitationMapper.toResponseDto(invitation);
   }
 
+  @UseGuards(JwtAuthGuard, InvitationDriverGuard)
   @Put(':id/accept')
   acceptInvitation(@Param('id') id: string) {
     return this.driverInvitationsService.acceptInvitation(id);
   }
 
+  @UseGuards(JwtAuthGuard, InvitationDriverGuard)
   @Put(':id/reject')
   rejectInvitation(@Param('id') id: string) {
     return this.driverInvitationsService.rejectInvitation(id);
   }
 
+  @UseGuards(JwtAuthGuard, InvitationOwnerGuard)
   @Delete(':id')
   async remove(@Param('id') id: string) {
     const invitation = await this.driverInvitationsService.remove(id);

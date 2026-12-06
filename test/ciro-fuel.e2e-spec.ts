@@ -89,6 +89,7 @@ describe('Ciro Fuel session (e2e)', () => {
 
     await request(server)
       .put('/fuel-prices')
+      .set('x-admin-key', TEST_ADMIN_KEY)
       .send({
         gasoline_91: 2.18,
         gasoline_95: 2.33,
@@ -100,6 +101,7 @@ describe('Ciro Fuel session (e2e)', () => {
 
     await request(server)
       .post('/stations')
+      .set('x-admin-key', TEST_ADMIN_KEY)
       .send({
         name: 'Ciro Station',
         lat: STATION.lat,
@@ -136,11 +138,13 @@ describe('Ciro Fuel session (e2e)', () => {
   async function newCar(
     over: Record<string, unknown> = {},
     tag = `${TAG}${plateSeq}`,
+    who: TestUser = owner,
   ): Promise<{ id: string; tag: string }> {
     const letters = ['ABD', 'EGH', 'JKL', 'NRS', 'TUV', 'XZA'][plateSeq % 6];
     plateSeq++;
     const res = await request(server)
       .post('/cars')
+      .set(who.auth)
       .send({
         brand: 'Toyota',
         model: 'Camry',
@@ -157,6 +161,7 @@ describe('Ciro Fuel session (e2e)', () => {
     const id = (res.body.data as { id: string }).id;
     await request(server)
       .put(`/cars/admin/${id}`)
+      .set('x-admin-key', TEST_ADMIN_KEY)
       .send({ nfcId: tag })
       .expect(200);
     return { id, tag };
@@ -252,7 +257,11 @@ describe('Ciro Fuel session (e2e)', () => {
       .expect(200)
       .expect((r) => expect(r.body.data).toBeNull());
 
-    await request(server).put(`/cars/${car.id}`).send({}).expect(200);
+    await request(server)
+      .put(`/cars/${car.id}`)
+      .set(owner.auth)
+      .send({})
+      .expect(200);
     await t.app
       .get(getModelToken('Car'))
       .updateOne(
@@ -343,7 +352,7 @@ describe('Ciro Fuel session (e2e)', () => {
 
   it('a low wallet gives a failed transaction with insufficient_balance', async () => {
     const poor = await createUser(t.app, 'Poor owner');
-    const car = await newCar({ owner: poor.id });
+    const car = await newCar({ owner: poor.id }, undefined, poor);
     const id = (
       (await start(poor, car.tag).expect(201)).body.data as { id: string }
     ).id;
@@ -459,7 +468,10 @@ describe('Ciro Fuel session (e2e)', () => {
 
   it('GET /cars/:id is reachable and /cars/by-tag/:nfcId needs the admin key (B-04)', async () => {
     const car = await newCar();
-    const byId = await request(server).get(`/cars/${car.id}`).expect(200);
+    const byId = await request(server)
+      .get(`/cars/${car.id}`)
+      .set(owner.auth)
+      .expect(200);
     expect(byId.body.data.id).toBe(car.id);
     await request(server).get(`/cars/by-tag/${car.tag}`).expect(401);
     await request(server)
@@ -484,4 +496,203 @@ describe('Ciro Fuel session (e2e)', () => {
       .expect(200);
     expect(await txModel.countDocuments({ paymentVerification: id })).toBe(1);
   }, 60_000);
+
+  describe('auth and ownership (B-03)', () => {
+    it('401 without a JWT on every fuel area', async () => {
+      const car = await newCar();
+      for (const path of [
+        `/cars/${car.id}`,
+        `/cars/owner/${owner.id}`,
+        `/ciro-fuel-transactions/owner/${owner.id}`,
+        '/stations',
+        '/fuel-prices',
+        '/payment-verification/active',
+      ]) {
+        await request(server).get(path).expect(401);
+      }
+      await request(server).post('/cars').send({}).expect(401);
+    });
+
+    it("403 for another user's :ownerId or body owner", async () => {
+      await request(server)
+        .get(`/cars/owner/${owner.id}`)
+        .set(stranger.auth)
+        .expect(403);
+      await request(server)
+        .get(`/ciro-fuel-transactions/owner/${owner.id}`)
+        .set(stranger.auth)
+        .expect(403);
+      await request(server)
+        .post('/cars')
+        .set(stranger.auth)
+        .send({
+          brand: 'Toyota',
+          model: 'Camry',
+          licensePlate: 'ABD9001',
+          vehicleCategory: 'sedan',
+          fuelType: 'gasoline_95',
+          lifeTimeKilometers: 1,
+          image: '/uploads/x.jpg',
+          owner: owner.id,
+          tankCapacity: 60,
+        })
+        .expect(403);
+    });
+
+    it('a car is readable by its owner, not by a stranger; only the owner can change it', async () => {
+      const car = await newCar();
+      await request(server).get(`/cars/${car.id}`).set(owner.auth).expect(200);
+      await request(server)
+        .get(`/cars/${car.id}`)
+        .set(stranger.auth)
+        .expect(403);
+      await request(server)
+        .put(`/cars/${car.id}`)
+        .set(stranger.auth)
+        .send({ model: 'Hack' })
+        .expect(403);
+      await request(server)
+        .delete(`/cars/${car.id}`)
+        .set(stranger.auth)
+        .expect(403);
+    });
+
+    it('admin writes need x-admin-key', async () => {
+      const car = await newCar();
+      await request(server)
+        .put(`/cars/admin/${car.id}`)
+        .set(owner.auth)
+        .send({ gpsId: 'g1' })
+        .expect(401);
+      await request(server)
+        .put('/fuel-prices')
+        .set(owner.auth)
+        .send({ diesel: 1 })
+        .expect(401);
+      await request(server)
+        .post('/stations')
+        .set(owner.auth)
+        .send({ name: 'x' })
+        .expect(401);
+    });
+  });
+
+  describe('plate, tank and delete (B-17, B-18)', () => {
+    const body = (over: Record<string, unknown> = {}) => ({
+      brand: 'Toyota',
+      model: 'Camry',
+      licensePlate: 'ABJ7001',
+      vehicleCategory: 'sedan',
+      fuelType: 'gasoline_95',
+      lifeTimeKilometers: 1,
+      image: '/uploads/x.jpg',
+      owner: owner.id,
+      tankCapacity: 60,
+      ...over,
+    });
+
+    it('ownershipCategory defaults to private and is saved when given', async () => {
+      const a = await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body({ licensePlate: 'ABJ7101' }))
+        .expect(201);
+      expect(a.body.data.ownershipCategory).toBe('private');
+      const b = await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body({ licensePlate: 'ABJ7102', ownershipCategory: 'family' }))
+        .expect(201);
+      expect(b.body.data.ownershipCategory).toBe('family');
+      await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body({ licensePlate: 'ABJ7103', ownershipCategory: 'fleet' }))
+        .expect(400);
+    });
+
+    it('a duplicate plate, also in Arabic, is 409 FUEL_PLATE_TAKEN', async () => {
+      await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body({ licensePlate: 'ABJ7201' }))
+        .expect(201);
+      const same = await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body({ licensePlate: 'abj 7201' }))
+        .expect(409);
+      expect(same.body.error ?? same.body.message).toContain(
+        'FUEL_PLATE_TAKEN',
+      );
+      // ا ب ح ٧٢٠١ prints as A B J 7201
+      const arabic = await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body({ licensePlate: 'ابح٧٢٠١' }))
+        .expect(409);
+      expect(arabic.body.error ?? arabic.body.message).toContain(
+        'FUEL_PLATE_TAKEN',
+      );
+    });
+
+    it('a tank under 1 litre is 400', async () => {
+      await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body({ licensePlate: 'ABJ7301', tankCapacity: 0 }))
+        .expect(400);
+    });
+
+    it('delete is refused during an open session, then soft-deletes', async () => {
+      const car = await newCar();
+      const session = (
+        (await start(owner, car.tag).expect(201)).body.data as { id: string }
+      ).id;
+      const refused = await request(server)
+        .delete(`/cars/${car.id}`)
+        .set(owner.auth)
+        .expect(409);
+      expect(refused.body.error ?? refused.body.message).toContain(
+        'FUEL_CAR_SESSION_ACTIVE',
+      );
+
+      await paymentModel.updateOne(
+        { _id: session },
+        { $set: { status: 'rejected' } },
+      );
+      const gone = await request(server)
+        .delete(`/cars/${car.id}`)
+        .set(owner.auth)
+        .expect(200);
+      expect(gone.body.data.isActive).toBe(false);
+
+      const list = await request(server)
+        .get(`/cars/owner/${owner.id}`)
+        .set(owner.auth)
+        .expect(200);
+      expect(
+        (list.body.data as { id: string }[]).some((c) => c.id === car.id),
+      ).toBe(false);
+      // History can still resolve the car.
+      await request(server).get(`/cars/${car.id}`).set(owner.auth).expect(200);
+    });
+
+    it('a deleted car frees its plate', async () => {
+      const made = await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body({ licensePlate: 'ABJ7401' }))
+        .expect(201);
+      await request(server)
+        .delete(`/cars/${made.body.data.id}`)
+        .set(owner.auth)
+        .expect(200);
+      await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body({ licensePlate: 'ABJ7401' }))
+        .expect(201);
+    });
+  });
 });

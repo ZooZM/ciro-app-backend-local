@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateCarDto } from './dto/create-car.dto';
 import { UpdateCarDto } from './dto/update-car.dto';
 import { CarsRepository } from './cars.repository';
@@ -6,6 +10,8 @@ import { UsersService } from '../../users/users.service';
 import { Car, CarLean } from './schemas/car.schema';
 import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
 import { FuelErrorCode, fuelException } from '../fuel-error-codes';
+import { isDuplicateKeyError } from '../../wallet/ledger.errors';
+import { CIRO_FUEL_PAYMENT_VERIFICATION_SESSION_TTL_MS } from '../payment-verifications/consts/payment-verification.constants';
 
 @Injectable()
 export class CarsService {
@@ -21,7 +27,11 @@ export class CarsService {
       throw new NotFoundException('Owner not found');
     }
 
-    return this.carsRepository.create(createCarDto);
+    try {
+      return await this.carsRepository.create(createCarDto);
+    } catch (error) {
+      throw this.plateTaken(error);
+    }
   }
 
   async findAllByOwnerId(id: string): Promise<Car[]> {
@@ -66,7 +76,12 @@ export class CarsService {
   }
 
   async update(id: string, updateCarDto: UpdateCarDto): Promise<Car> {
-    const car = await this.carsRepository.update(id, updateCarDto);
+    let car: Car | null;
+    try {
+      car = await this.carsRepository.update(id, updateCarDto);
+    } catch (error) {
+      throw this.plateTaken(error);
+    }
 
     if (!car) {
       throw new NotFoundException('Car not found');
@@ -76,6 +91,17 @@ export class CarsService {
   }
 
   async remove(id: string): Promise<Car> {
+    const notIdleSince = new Date(
+      Date.now() - CIRO_FUEL_PAYMENT_VERIFICATION_SESSION_TTL_MS,
+    );
+    if (await this.carsRepository.hasOpenSession(id, notIdleSince)) {
+      throw fuelException(
+        ConflictException,
+        FuelErrorCode.CAR_SESSION_ACTIVE,
+        'The car has a fueling session in progress',
+      );
+    }
+
     const car = await this.carsRepository.remove(id);
 
     if (!car) {
@@ -91,12 +117,34 @@ export class CarsService {
     id: string,
     adminUpdateCarDto: AdminUpdateCarDto,
   ): Promise<Car> {
-    const car = await this.carsRepository.adminUpdate(id, adminUpdateCarDto);
+    let car: Car | null;
+    try {
+      car = await this.carsRepository.adminUpdate(id, adminUpdateCarDto);
+    } catch (error) {
+      throw this.plateTaken(error);
+    }
 
     if (!car) {
       throw new NotFoundException('Car not found');
     }
 
     return car;
+  }
+
+  /** A duplicate key means another car has this plate; anything else passes. */
+  private plateTaken(error: unknown): unknown {
+    if (isDuplicateKeyError(error)) {
+      const key = JSON.stringify(
+        (error as { keyPattern?: unknown }).keyPattern,
+      );
+      if (!key || key.includes('plateKey') || key.includes('licensePlate')) {
+        return fuelException(
+          ConflictException,
+          FuelErrorCode.PLATE_TAKEN,
+          'A car with this plate already exists',
+        );
+      }
+    }
+    return error;
   }
 }

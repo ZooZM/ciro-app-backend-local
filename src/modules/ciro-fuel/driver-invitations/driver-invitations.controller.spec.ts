@@ -1,3 +1,4 @@
+import { allowAllGuards } from '../guards/testing';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { DriverInvitationsController } from './driver-invitations.controller';
@@ -44,15 +45,17 @@ describe('DriverInvitationsController', () => {
       remove: jest.fn(),
     };
 
-    const module: TestingModule = await Test.createTestingModule({
-      controllers: [DriverInvitationsController],
-      providers: [
-        {
-          provide: DriverInvitationsService,
-          useValue: driverInvitationsService,
-        },
-      ],
-    }).compile();
+    const module: TestingModule = await allowAllGuards(
+      Test.createTestingModule({
+        controllers: [DriverInvitationsController],
+        providers: [
+          {
+            provide: DriverInvitationsService,
+            useValue: driverInvitationsService,
+          },
+        ],
+      }),
+    ).compile();
 
     controller = module.get<DriverInvitationsController>(
       DriverInvitationsController,
