@@ -11,7 +11,7 @@ import { PaymentFailureReason } from '../enum/payment-failure-reason.enum';
 
 export type CiroFuelTransactionDocument = HydratedDocument<CiroFuelTransaction>;
 
-@Schema()
+@Schema({ timestamps: true })
 export class CiroFuelTransaction {
   @Prop({ type: String, required: true })
   _id: UUID;

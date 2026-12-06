@@ -843,6 +843,9 @@ describe('Ciro Fuel session (e2e)', () => {
           after: { odometerKm: 152342, distanceToEmptyKm: 610 },
         },
         evidence: { dashboardBefore: true, pump: true, dashboardAfter: true },
+        // The history sorts and totals by this date.
+        createdAt: expect.any(String),
+        updatedAt: expect.any(String),
       });
       expect(JSON.stringify(detail.body)).not.toContain('ocrRaw');
 
