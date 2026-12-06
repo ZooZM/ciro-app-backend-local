@@ -1,4 +1,6 @@
 node_modules
+private-uploads
+src/modules/ciro-fuel/API.md
 dist
 postman
 .postman
@@ -15,6 +17,3 @@ specs
 # Test coverage and logs
 coverage/
 *.log
-
-# Fuel wallet migration verification reports (written to the working directory by --verify / --retire-legacy)
-fuel-wallet-migration-report-*.json
