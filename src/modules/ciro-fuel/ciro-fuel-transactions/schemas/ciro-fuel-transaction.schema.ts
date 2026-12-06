@@ -7,16 +7,33 @@ import { Station } from '../../stations/schemas/station.schema';
 import { User } from '../../../users/schemas/user.schema';
 import type { UUID } from 'crypto';
 import { TransactionStatus } from '../enum/transaction-status.enum';
+import { PaymentFailureReason } from '../enum/payment-failure-reason.enum';
 
 export type CiroFuelTransactionDocument = HydratedDocument<CiroFuelTransaction>;
+/** A lean row: `_id` is already declared (a UUID string). */
+export type CiroFuelTransactionLean = CiroFuelTransaction;
 
-@Schema()
+// timestamps is required: cursor pages sort on createdAt.
+@Schema({ timestamps: true })
 export class CiroFuelTransaction {
   @Prop({ type: String, required: true })
   _id: UUID;
 
+  /** For display only, in SAR. Payments use `amountHalalas`. */
   @Prop({ type: Number, required: true })
   amountPaid: number;
+
+  /** What the owner is charged, in integer halalas (1 SAR = 100). */
+  @Prop({
+    type: Number,
+    required: true,
+    min: 1,
+    validate: {
+      validator: Number.isSafeInteger,
+      message: 'amountHalalas must be an integer',
+    },
+  })
+  amountHalalas: number;
 
   @Prop({ type: Number, required: true })
   amountRefueled: number;
@@ -79,6 +96,10 @@ export class CiroFuelTransaction {
   @Prop({ type: String })
   transferProviderReference?: string;
 
+  /** Set with status FAILED. */
+  @Prop({ type: String, enum: PaymentFailureReason })
+  failureReason?: PaymentFailureReason;
+
   createdAt: Date;
   updatedAt: Date;
 }
@@ -86,8 +107,10 @@ export class CiroFuelTransaction {
 export const CiroFuelTransactionSchema =
   SchemaFactory.createForClass(CiroFuelTransaction);
 
-CiroFuelTransactionSchema.index({ car: 1 });
-CiroFuelTransactionSchema.index({ driver: 1 });
-CiroFuelTransactionSchema.index({ owner: 1 });
+// Paginated owner / driver lists, newest first. They replace `owner_1`,
+// `driver_1` and the unused `car_1`; autoIndex never drops old indexes, so
+// those are dropped by hand.
+CiroFuelTransactionSchema.index({ owner: 1, createdAt: -1, _id: -1 });
+CiroFuelTransactionSchema.index({ driver: 1, createdAt: -1, _id: -1 });
 CiroFuelTransactionSchema.index({ paymentVerification: 1 }, { unique: true });
 CiroFuelTransactionSchema.index({ status: 1, paymentProcessingStartedAt: 1 });

@@ -41,6 +41,15 @@ export interface CarResponseDto {
   updatedAt: Date;
 }
 
+/**
+ * What a co-owner or driver sees: no device ids (`nfcId` pays for fuel) and
+ * no list of the other drivers. Only the main owner gets `CarResponseDto`.
+ */
+export type RestrictedCarResponseDto = Omit<
+  CarResponseDto,
+  'driverIds' | 'gpsId' | 'nfcId'
+>;
+
 export interface PopulatedCarResponseDto {
   id: string;
   model: string;

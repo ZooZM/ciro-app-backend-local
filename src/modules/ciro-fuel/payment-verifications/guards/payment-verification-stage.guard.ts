@@ -7,11 +7,14 @@ import {
 import { Reflector } from '@nestjs/core';
 import { PaymentVerificationStatus } from '../enum/payment-verification-status.enum';
 import { PaymentVerificationsService } from '../payment-verifications.service';
+import { ParseObjectIdPipe } from '../../pipes/parse-object-id.pipe';
 
 const REQUIRED_STATUS_KEY = 'paymentVerificationRequiredStatus';
 
 export const RequiresStatus = (status: PaymentVerificationStatus) =>
   SetMetadata(REQUIRED_STATUS_KEY, status);
+
+const parseObjectId = new ParseObjectIdPipe();
 
 @Injectable()
 export class PaymentVerificationStageGuard implements CanActivate {
@@ -31,8 +34,14 @@ export class PaymentVerificationStageGuard implements CanActivate {
       user: { userId: string };
       params: { id: string };
     }>();
+    // Guards run before pipes, so the route's ParseObjectIdPipe has not
+    // validated the id yet.
+    const id = parseObjectId.transform(req.params.id, {
+      type: 'param',
+      data: 'id',
+    });
     await this.paymentVerificationsService.assertStage(
-      req.params.id,
+      id,
       req.user.userId,
       expected,
     );

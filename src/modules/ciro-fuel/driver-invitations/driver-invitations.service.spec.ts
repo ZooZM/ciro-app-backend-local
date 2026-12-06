@@ -1,71 +1,106 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  GoneException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { CarsService } from '../cars/cars.service';
-import { OwnerDriversService } from '../owner-drivers/owner-drivers.service';
 import { UsersService } from '../../users/users.service';
 import { DriverInvitationsRepository } from './driver-invitations.repository';
 import { DriverInvitationsService } from './driver-invitations.service';
 import { CreateDriverInvitationDto } from './dto/create-driver-invitation.dto';
 import { DriverInvitationStatus } from './enum/driver-invitation-status.enum';
-import { DriverInvitation } from './schemas/driver-invitation.schema';
+import { DriverInvitationLean } from './schemas/driver-invitation.schema';
+import {
+  ACCEPT_CONFLICT_RETRY,
+  DRIVERS_ALREADY_ON_CAR,
+  INVITATION_ALREADY_PENDING,
+  INVITATION_EXPIRED,
+  INVITATION_NOT_FOUND,
+  INVITATIONS_ALREADY_PENDING,
+  MAX_ACCEPTED_TOO_HIGH,
+  STALE_INVITATION,
+} from './consts/driver-invitation.constants';
 
 describe('DriverInvitationsService', () => {
   let service: DriverInvitationsService;
-  let driverInvitationsRepository: {
-    create: jest.Mock;
-    findAll: jest.Mock;
+  let repository: {
+    runInTransaction: jest.Mock;
+    createBatch: jest.Mock;
+    createMany: jest.Mock;
+    findPendingDriverIds: jest.Mock;
+    findPage: jest.Mock;
     findById: jest.Mock;
     delete: jest.Mock;
-    exists: jest.Mock;
-    acceptInvitation: jest.Mock;
-    rejectInvitation: jest.Mock;
+    deletePending: jest.Mock;
+    transition: jest.Mock;
+    markExpired: jest.Mock;
+    takeBatchSlot: jest.Mock;
+    expirePendingInBatch: jest.Mock;
+    addDriverToCar: jest.Mock;
+    addOwnerDriver: jest.Mock;
   };
   let usersService: { exists: jest.Mock };
-  let carsService: { exists: jest.Mock };
-  let ownerDriversService: { addDriver: jest.Mock };
+  let carsService: { findById: jest.Mock };
+  const session = {};
 
-  const id = '507f1f77bcf86cd799439011';
-  const createDto: CreateDriverInvitationDto = {
-    owner: id,
-    driver: '507f191e810c19729de860ea',
-    car: '507f1f77bcf86cd799439012',
-  };
+  const id = '507f1f77bcf86cd799439099';
+  const ownerId = '507f1f77bcf86cd799439011';
+  const driverId = '507f191e810c19729de860ea';
+  const driver2Id = '507f191e810c19729de860eb';
+  const driver3Id = '507f191e810c19729de860ec';
+  const strangerId = '507f1f77bcf86cd799439031';
+  const carId = '507f1f77bcf86cd799439012';
+  const batchId = new Types.ObjectId('507f1f77bcf86cd799439051');
+  const createDto: CreateDriverInvitationDto = { driver: driverId, car: carId };
   const now = new Date('2026-01-01T00:00:00.000Z');
-  const invitation: DriverInvitation = {
-    _id: new Types.ObjectId('507f1f77bcf86cd799439099'),
-    owner: new Types.ObjectId(createDto.owner),
-    driver: new Types.ObjectId(createDto.driver),
-    car: new Types.ObjectId(createDto.car),
+  const invitation = (
+    overrides: Partial<DriverInvitationLean> = {},
+  ): DriverInvitationLean => ({
+    _id: new Types.ObjectId(id),
+    owner: new Types.ObjectId(ownerId),
+    driver: new Types.ObjectId(driverId),
+    car: new Types.ObjectId(carId),
     status: DriverInvitationStatus.SENT,
     createdAt: now,
     updatedAt: now,
+    ...overrides,
+  });
+  const car = {
+    _id: new Types.ObjectId(carId),
+    owner: new Types.ObjectId(ownerId),
+    drivers: [] as Types.ObjectId[],
   };
 
   beforeEach(async () => {
-    driverInvitationsRepository = {
-      create: jest.fn(),
-      findAll: jest.fn(),
+    repository = {
+      runInTransaction: jest.fn((fn: (s: unknown) => unknown) => fn(session)),
+      createBatch: jest.fn(),
+      createMany: jest.fn(),
+      findPendingDriverIds: jest.fn().mockResolvedValue([]),
+      findPage: jest.fn(),
       findById: jest.fn(),
       delete: jest.fn(),
-      exists: jest.fn().mockResolvedValue({ _id: new Types.ObjectId(id) }),
-      acceptInvitation: jest.fn(),
-      rejectInvitation: jest.fn(),
+      deletePending: jest.fn(),
+      transition: jest.fn(),
+      markExpired: jest.fn(),
+      takeBatchSlot: jest.fn(),
+      expirePendingInBatch: jest.fn(),
+      addDriverToCar: jest.fn().mockResolvedValue(true),
+      addOwnerDriver: jest.fn(),
     };
     usersService = { exists: jest.fn().mockResolvedValue(true) };
-    carsService = { exists: jest.fn().mockResolvedValue(true) };
-    ownerDriversService = { addDriver: jest.fn().mockResolvedValue({}) };
+    carsService = { findById: jest.fn().mockResolvedValue(car) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DriverInvitationsService,
-        {
-          provide: DriverInvitationsRepository,
-          useValue: driverInvitationsRepository,
-        },
+        { provide: DriverInvitationsRepository, useValue: repository },
         { provide: UsersService, useValue: usersService },
         { provide: CarsService, useValue: carsService },
-        { provide: OwnerDriversService, useValue: ownerDriversService },
       ],
     }).compile();
 
@@ -73,212 +108,450 @@ describe('DriverInvitationsService', () => {
   });
 
   describe('create', () => {
-    it('creates an invitation when owner, driver, and car exist', async () => {
-      driverInvitationsRepository.create.mockResolvedValue(invitation);
+    it("invites a driver to the caller's car, with no batch", async () => {
+      const created = invitation();
+      repository.createMany.mockResolvedValue([created]);
 
-      await expect(service.create(createDto)).resolves.toBe(invitation);
-      expect(usersService.exists).toHaveBeenNthCalledWith(1, createDto.owner);
-      expect(usersService.exists).toHaveBeenNthCalledWith(2, createDto.driver);
-      expect(carsService.exists).toHaveBeenCalledWith(createDto.car);
-      expect(driverInvitationsRepository.create).toHaveBeenCalledWith(
-        createDto,
+      await expect(service.create(ownerId, createDto)).resolves.toBe(created);
+      expect(usersService.exists).toHaveBeenCalledWith(driverId);
+      expect(carsService.findById).toHaveBeenCalledWith(carId);
+      expect(repository.createBatch).not.toHaveBeenCalled();
+      expect(repository.createMany).toHaveBeenCalledWith(
+        ownerId,
+        carId,
+        [driverId],
+        undefined,
+        session,
       );
     });
 
-    it('rejects creation when the owner does not exist', async () => {
-      usersService.exists.mockResolvedValueOnce(false);
-
-      await expect(service.create(createDto)).rejects.toThrow(
-        new NotFoundException('Owner not found'),
+    it('rejects inviting yourself', async () => {
+      await expect(service.create(driverId, createDto)).rejects.toThrow(
+        BadRequestException,
       );
-      expect(driverInvitationsRepository.create).not.toHaveBeenCalled();
+      expect(repository.createMany).not.toHaveBeenCalled();
     });
 
-    it('rejects creation when the driver does not exist', async () => {
-      usersService.exists
-        .mockResolvedValueOnce(true)
-        .mockResolvedValueOnce(false);
+    it('rejects when the driver does not exist', async () => {
+      usersService.exists.mockResolvedValue(false);
 
-      await expect(service.create(createDto)).rejects.toThrow(
+      await expect(service.create(ownerId, createDto)).rejects.toThrow(
         new NotFoundException('Driver not found'),
       );
-      expect(driverInvitationsRepository.create).not.toHaveBeenCalled();
+      expect(repository.createMany).not.toHaveBeenCalled();
     });
 
-    it('rejects creation when the car does not exist', async () => {
-      carsService.exists.mockResolvedValue(false);
-
-      await expect(service.create(createDto)).rejects.toThrow(
-        new NotFoundException('Car not found'),
+    it('rejects anyone but the main owner', async () => {
+      await expect(service.create(strangerId, createDto)).rejects.toThrow(
+        ForbiddenException,
       );
-      expect(driverInvitationsRepository.create).not.toHaveBeenCalled();
-    });
-  });
-
-  it('lists invitations', async () => {
-    driverInvitationsRepository.findAll.mockResolvedValue([invitation]);
-
-    await expect(service.findAll()).resolves.toEqual([invitation]);
-    expect(driverInvitationsRepository.findAll).toHaveBeenCalled();
-  });
-
-  describe('findOne', () => {
-    it('returns an invitation when found', async () => {
-      driverInvitationsRepository.findById.mockResolvedValue(invitation);
-
-      await expect(service.findOne(id)).resolves.toBe(invitation);
-      expect(driverInvitationsRepository.findById).toHaveBeenCalledWith(id);
+      expect(repository.createMany).not.toHaveBeenCalled();
     });
 
-    it('throws when the invitation does not exist', async () => {
-      driverInvitationsRepository.findById.mockResolvedValue(null);
+    it('rejects a driver already on the car', async () => {
+      carsService.findById.mockResolvedValue({
+        ...car,
+        drivers: [new Types.ObjectId(driverId)],
+      });
 
-      await expect(service.findOne(id)).rejects.toThrow(
-        new NotFoundException('Driver invitation not found'),
+      await expect(service.create(ownerId, createDto)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(repository.createMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects a driver with a pending invitation', async () => {
+      repository.findPendingDriverIds.mockResolvedValue([
+        new Types.ObjectId(driverId),
+      ]);
+
+      await expect(service.create(ownerId, createDto)).rejects.toThrow(
+        new ConflictException(INVITATION_ALREADY_PENDING),
+      );
+      expect(repository.createMany).not.toHaveBeenCalled();
+    });
+
+    it('maps a lost insert race to a conflict', async () => {
+      repository.createMany.mockRejectedValue({ code: 11000 });
+
+      await expect(service.create(ownerId, createDto)).rejects.toThrow(
+        new ConflictException(INVITATION_ALREADY_PENDING),
       );
     });
   });
 
-  describe('remove', () => {
-    it('returns the removed invitation', async () => {
-      driverInvitationsRepository.delete.mockResolvedValue(invitation);
+  describe('createBatch', () => {
+    const drivers = [driverId, driver2Id, driver3Id];
 
-      await expect(service.remove(id)).resolves.toBe(invitation);
-      expect(driverInvitationsRepository.delete).toHaveBeenCalledWith(id);
+    it('creates a limited batch and its invitations in one transaction', async () => {
+      const batch = { _id: batchId, maxAccepted: 2 };
+      const invitations = [invitation({ batch: batchId })];
+      repository.createBatch.mockResolvedValue(batch);
+      repository.createMany.mockResolvedValue(invitations);
+
+      await expect(
+        service.createBatch(ownerId, { car: carId, drivers, maxAccepted: 2 }),
+      ).resolves.toEqual({ batch, invitations });
+      expect(repository.createBatch).toHaveBeenCalledWith(
+        ownerId,
+        carId,
+        2,
+        session,
+      );
+      expect(repository.createMany).toHaveBeenCalledWith(
+        ownerId,
+        carId,
+        drivers,
+        batchId,
+        session,
+      );
     });
 
-    it('throws when the invitation does not exist', async () => {
-      driverInvitationsRepository.delete.mockResolvedValue(null);
+    it('creates independent invitations without maxAccepted', async () => {
+      repository.createMany.mockResolvedValue([]);
 
-      await expect(service.remove(id)).rejects.toThrow(
-        new NotFoundException('Driver invitation not found'),
+      await expect(
+        service.createBatch(ownerId, { car: carId, drivers }),
+      ).resolves.toEqual({ batch: null, invitations: [] });
+      expect(repository.createBatch).not.toHaveBeenCalled();
+    });
+
+    it('rejects maxAccepted above the number of drivers', async () => {
+      await expect(
+        service.createBatch(ownerId, { car: carId, drivers, maxAccepted: 4 }),
+      ).rejects.toThrow(new BadRequestException(MAX_ACCEPTED_TOO_HIGH));
+    });
+
+    it('rejects duplicate drivers, compared case-insensitively', async () => {
+      await expect(
+        service.createBatch(ownerId, {
+          car: carId,
+          drivers: [driverId, driverId.toUpperCase()],
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('lists the drivers that do not exist', async () => {
+      usersService.exists.mockImplementation((userId: string) =>
+        Promise.resolve(userId !== driver2Id),
+      );
+
+      await expect(
+        service.createBatch(ownerId, { car: carId, drivers }),
+      ).rejects.toMatchObject({
+        response: { data: { driverIds: [driver2Id] } },
+      });
+    });
+
+    it('lists the drivers already on the car', async () => {
+      carsService.findById.mockResolvedValue({
+        ...car,
+        drivers: [new Types.ObjectId(driver3Id)],
+      });
+
+      await expect(
+        service.createBatch(ownerId, { car: carId, drivers }),
+      ).rejects.toMatchObject({
+        message: DRIVERS_ALREADY_ON_CAR,
+        response: { data: { driverIds: [driver3Id] } },
+      });
+      expect(repository.createMany).not.toHaveBeenCalled();
+    });
+
+    it('lists the drivers with a pending invitation', async () => {
+      repository.findPendingDriverIds.mockResolvedValue([
+        new Types.ObjectId(driver2Id),
+      ]);
+
+      await expect(
+        service.createBatch(ownerId, { car: carId, drivers }),
+      ).rejects.toMatchObject({
+        message: INVITATIONS_ALREADY_PENDING,
+        response: { data: { driverIds: [driver2Id] } },
+      });
+    });
+  });
+
+  describe('lists', () => {
+    const page = { items: [invitation()], nextCursor: null };
+
+    beforeEach(() => {
+      repository.findPage.mockResolvedValue(page);
+    });
+
+    it('lists a page of sent invitations, filtered by status', async () => {
+      const query = { limit: 10, status: DriverInvitationStatus.SENT };
+
+      await expect(service.findSentPage(ownerId, query)).resolves.toBe(page);
+      expect(repository.findPage).toHaveBeenCalledWith(
+        { owner: ownerId, status: DriverInvitationStatus.SENT },
+        query,
+      );
+    });
+
+    it('lists a page of received invitations', async () => {
+      const query = { limit: 10 };
+
+      await expect(service.findReceivedPage(driverId, query)).resolves.toBe(
+        page,
+      );
+      expect(repository.findPage).toHaveBeenCalledWith(
+        { driver: driverId, status: undefined },
+        query,
+      );
+    });
+  });
+
+  describe('findOneFor', () => {
+    beforeEach(() => {
+      repository.findById.mockResolvedValue(invitation());
+    });
+
+    it.each([
+      ['owner', ownerId],
+      ['driver', driverId],
+    ])('returns the invitation to its %s', async (_label, userId) => {
+      await expect(service.findOneFor(id, userId)).resolves.toEqual(
+        invitation(),
+      );
+    });
+
+    it('hides the invitation from anyone else', async () => {
+      await expect(service.findOneFor(id, strangerId)).rejects.toThrow(
+        new NotFoundException(INVITATION_NOT_FOUND),
       );
     });
   });
 
   describe('acceptInvitation', () => {
-    beforeEach(() => {
-      driverInvitationsRepository.findById.mockResolvedValue(invitation);
-    });
+    it('accepts and adds the driver to the car and the owner list', async () => {
+      const accepted = invitation({ status: DriverInvitationStatus.ACCEPTED });
+      repository.transition.mockResolvedValue(accepted);
 
-    it('adds the driver to the owner drivers list, then accepts', async () => {
-      await expect(service.acceptInvitation(id)).resolves.toBeUndefined();
-
-      expect(driverInvitationsRepository.findById).toHaveBeenCalledWith(id);
-      expect(carsService.exists).toHaveBeenCalledWith(createDto.car);
-      expect(ownerDriversService.addDriver).toHaveBeenCalledWith(
-        createDto.owner,
-        createDto.driver,
+      await expect(service.acceptInvitation(id, driverId)).resolves.toBe(
+        accepted,
       );
-      expect(driverInvitationsRepository.acceptInvitation).toHaveBeenCalledWith(
+      expect(repository.transition).toHaveBeenCalledWith(
         id,
+        'driver',
+        driverId,
+        DriverInvitationStatus.ACCEPTED,
+        session,
       );
-      // Owner drivers first: a failed status update leaves the invitation
-      // SENT, so a retry re-adds the driver idempotently.
-      expect(
-        ownerDriversService.addDriver.mock.invocationCallOrder[0],
-      ).toBeLessThan(
-        driverInvitationsRepository.acceptInvitation.mock
-          .invocationCallOrder[0],
+      expect(repository.addDriverToCar).toHaveBeenCalledWith(
+        accepted.car,
+        accepted.owner,
+        accepted.driver,
+        session,
+      );
+      expect(repository.addOwnerDriver).toHaveBeenCalledWith(
+        accepted.owner,
+        accepted.driver,
+        session,
+      );
+      expect(repository.takeBatchSlot).not.toHaveBeenCalled();
+    });
+
+    it('takes a batch slot and keeps the rest open below the limit', async () => {
+      repository.transition.mockResolvedValue(
+        invitation({ status: DriverInvitationStatus.ACCEPTED, batch: batchId }),
+      );
+      repository.takeBatchSlot.mockResolvedValue({
+        acceptedCount: 1,
+        maxAccepted: 3,
+      });
+
+      await service.acceptInvitation(id, driverId);
+
+      expect(repository.takeBatchSlot).toHaveBeenCalledWith(batchId, session);
+      expect(repository.expirePendingInBatch).not.toHaveBeenCalled();
+    });
+
+    it("expires the batch's other invitations on the last slot", async () => {
+      repository.transition.mockResolvedValue(
+        invitation({ status: DriverInvitationStatus.ACCEPTED, batch: batchId }),
+      );
+      repository.takeBatchSlot.mockResolvedValue({
+        acceptedCount: 3,
+        maxAccepted: 3,
+      });
+
+      await service.acceptInvitation(id, driverId);
+
+      expect(repository.expirePendingInBatch).toHaveBeenCalledWith(
+        batchId,
+        session,
+      );
+      expect(repository.addDriverToCar).toHaveBeenCalled();
+    });
+
+    it('answers 410 and expires the invitation when the batch is full', async () => {
+      repository.transition.mockResolvedValue(
+        invitation({ status: DriverInvitationStatus.ACCEPTED, batch: batchId }),
+      );
+      repository.takeBatchSlot.mockResolvedValue(null);
+
+      await expect(service.acceptInvitation(id, driverId)).rejects.toThrow(
+        new GoneException(INVITATION_EXPIRED),
+      );
+      expect(repository.markExpired).toHaveBeenCalledWith(id);
+      expect(repository.addDriverToCar).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 and expires a stale invitation after a car transfer', async () => {
+      repository.transition.mockResolvedValue(
+        invitation({ status: DriverInvitationStatus.ACCEPTED }),
+      );
+      repository.addDriverToCar.mockResolvedValue(false);
+
+      await expect(service.acceptInvitation(id, driverId)).rejects.toThrow(
+        new ConflictException(STALE_INVITATION),
+      );
+      expect(repository.markExpired).toHaveBeenCalledWith(id);
+      expect(repository.addOwnerDriver).not.toHaveBeenCalled();
+    });
+
+    it('maps a concurrent owner-list insert to a retryable conflict', async () => {
+      repository.transition.mockResolvedValue(
+        invitation({ status: DriverInvitationStatus.ACCEPTED }),
+      );
+      repository.addOwnerDriver.mockRejectedValue({ code: 11000 });
+
+      await expect(service.acceptInvitation(id, driverId)).rejects.toThrow(
+        new ConflictException(ACCEPT_CONFLICT_RETRY),
+      );
+      expect(repository.markExpired).not.toHaveBeenCalled();
+    });
+
+    it('answers 410 for an expired invitation', async () => {
+      repository.transition.mockResolvedValue(null);
+      repository.findById.mockResolvedValue(
+        invitation({ status: DriverInvitationStatus.EXPIRED }),
+      );
+
+      await expect(service.acceptInvitation(id, driverId)).rejects.toThrow(
+        new GoneException(INVITATION_EXPIRED),
       );
     });
 
-    it('throws when the invitation does not exist', async () => {
-      driverInvitationsRepository.findById.mockResolvedValue(null);
+    it.each([
+      ['the owner', ownerId],
+      ['a stranger', strangerId],
+    ])('hides the invitation from %s', async (_label, userId) => {
+      repository.transition.mockResolvedValue(null);
+      repository.findById.mockResolvedValue(invitation());
 
-      await expect(service.acceptInvitation(id)).rejects.toThrow(
-        new NotFoundException('Driver invitation not found'),
+      await expect(service.acceptInvitation(id, userId)).rejects.toThrow(
+        new NotFoundException(INVITATION_NOT_FOUND),
       );
-      expect(ownerDriversService.addDriver).not.toHaveBeenCalled();
-      expect(
-        driverInvitationsRepository.acceptInvitation,
-      ).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for a missing invitation', async () => {
+      repository.transition.mockResolvedValue(null);
+      repository.findById.mockResolvedValue(null);
+
+      await expect(service.acceptInvitation(id, driverId)).rejects.toThrow(
+        new NotFoundException(INVITATION_NOT_FOUND),
+      );
     });
 
     it.each([DriverInvitationStatus.ACCEPTED, DriverInvitationStatus.REJECTED])(
-      'throws a conflict when the invitation is already %s',
+      'answers 409 when the invitation is already %s',
       async (status) => {
-        driverInvitationsRepository.findById.mockResolvedValue({
-          ...invitation,
-          status,
-        });
+        repository.transition.mockResolvedValue(null);
+        repository.findById.mockResolvedValue(invitation({ status }));
 
-        await expect(service.acceptInvitation(id)).rejects.toThrow(
+        await expect(service.acceptInvitation(id, driverId)).rejects.toThrow(
           new ConflictException(`Driver invitation already ${status}`),
         );
-        expect(ownerDriversService.addDriver).not.toHaveBeenCalled();
-        expect(
-          driverInvitationsRepository.acceptInvitation,
-        ).not.toHaveBeenCalled();
       },
     );
-
-    it('throws when the car no longer exists', async () => {
-      carsService.exists.mockResolvedValue(false);
-
-      await expect(service.acceptInvitation(id)).rejects.toThrow(
-        new NotFoundException('Car not found'),
-      );
-      expect(ownerDriversService.addDriver).not.toHaveBeenCalled();
-      expect(
-        driverInvitationsRepository.acceptInvitation,
-      ).not.toHaveBeenCalled();
-    });
-
-    it('does not accept when adding the owner driver fails', async () => {
-      ownerDriversService.addDriver.mockRejectedValue(
-        new NotFoundException('Driver not found'),
-      );
-
-      await expect(service.acceptInvitation(id)).rejects.toThrow(
-        new NotFoundException('Driver not found'),
-      );
-      expect(
-        driverInvitationsRepository.acceptInvitation,
-      ).not.toHaveBeenCalled();
-    });
   });
 
   describe('rejectInvitation', () => {
-    beforeEach(() => {
-      driverInvitationsRepository.findById.mockResolvedValue(invitation);
-    });
+    it('rejects a sent invitation as the driver', async () => {
+      const rejected = invitation({ status: DriverInvitationStatus.REJECTED });
+      repository.transition.mockResolvedValue(rejected);
 
-    it('rejects a sent invitation without touching owner drivers', async () => {
-      await expect(service.rejectInvitation(id)).resolves.toBeUndefined();
-      expect(driverInvitationsRepository.findById).toHaveBeenCalledWith(id);
-      expect(driverInvitationsRepository.rejectInvitation).toHaveBeenCalledWith(
+      await expect(service.rejectInvitation(id, driverId)).resolves.toBe(
+        rejected,
+      );
+      expect(repository.transition).toHaveBeenCalledWith(
         id,
+        'driver',
+        driverId,
+        DriverInvitationStatus.REJECTED,
       );
-      expect(ownerDriversService.addDriver).not.toHaveBeenCalled();
+      expect(repository.addOwnerDriver).not.toHaveBeenCalled();
     });
 
-    it('throws when the invitation does not exist', async () => {
-      driverInvitationsRepository.findById.mockResolvedValue(null);
+    it('hides the invitation from anyone but the driver', async () => {
+      repository.transition.mockResolvedValue(null);
+      repository.findById.mockResolvedValue(invitation());
 
-      await expect(service.rejectInvitation(id)).rejects.toThrow(
-        new NotFoundException('Driver invitation not found'),
+      await expect(service.rejectInvitation(id, ownerId)).rejects.toThrow(
+        NotFoundException,
       );
-      expect(
-        driverInvitationsRepository.rejectInvitation,
-      ).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cancelInvitation', () => {
+    it('lets the owner withdraw a sent invitation', async () => {
+      const deleted = invitation();
+      repository.deletePending.mockResolvedValue(deleted);
+
+      await expect(service.cancelInvitation(id, ownerId)).resolves.toBe(
+        deleted,
+      );
+      expect(repository.deletePending).toHaveBeenCalledWith(id, ownerId);
     });
 
-    it.each([DriverInvitationStatus.ACCEPTED, DriverInvitationStatus.REJECTED])(
-      'throws a conflict when the invitation is already %s',
-      async (status) => {
-        driverInvitationsRepository.findById.mockResolvedValue({
-          ...invitation,
-          status,
-        });
+    it('hides the invitation from the driver', async () => {
+      repository.deletePending.mockResolvedValue(null);
+      repository.findById.mockResolvedValue(invitation());
 
-        await expect(service.rejectInvitation(id)).rejects.toThrow(
-          new ConflictException(`Driver invitation already ${status}`),
-        );
-        expect(
-          driverInvitationsRepository.rejectInvitation,
-        ).not.toHaveBeenCalled();
-      },
-    );
+      await expect(service.cancelInvitation(id, driverId)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('keeps an answered invitation', async () => {
+      repository.deletePending.mockResolvedValue(null);
+      repository.findById.mockResolvedValue(
+        invitation({ status: DriverInvitationStatus.ACCEPTED }),
+      );
+
+      await expect(service.cancelInvitation(id, ownerId)).rejects.toThrow(
+        ConflictException,
+      );
+    });
+  });
+
+  describe('admin', () => {
+    it('lists a page of all invitations', async () => {
+      const page = { items: [invitation()], nextCursor: null };
+      repository.findPage.mockResolvedValue(page);
+
+      await expect(service.findPage({})).resolves.toBe(page);
+      expect(repository.findPage).toHaveBeenCalledWith(
+        { status: undefined },
+        {},
+      );
+    });
+
+    it('removes any invitation', async () => {
+      const removed = invitation();
+      repository.delete.mockResolvedValue(removed);
+
+      await expect(service.remove(id)).resolves.toBe(removed);
+    });
+
+    it('throws when removing a missing invitation', async () => {
+      repository.delete.mockResolvedValue(null);
+
+      await expect(service.remove(id)).rejects.toThrow(
+        new NotFoundException(INVITATION_NOT_FOUND),
+      );
+    });
   });
 });

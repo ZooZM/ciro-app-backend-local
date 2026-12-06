@@ -5,6 +5,7 @@ import {
   CarResponseDto,
   PopulatedCarResponseDto,
   PopulatedUserResponseDto,
+  RestrictedCarResponseDto,
 } from '../interface/car-response.dto';
 import { Car } from '../schemas/car.schema';
 import { toIdString } from '../../mapper.utils';
@@ -30,6 +31,22 @@ export class CarMapper {
       createdAt: entity.createdAt,
       updatedAt: entity.updatedAt,
     };
+  }
+
+  /**
+   * User-facing: the full DTO for the main owner, the restricted one for
+   * anyone else who may view the car. Admin routes use `toResponseDto`.
+   */
+  static toViewerResponseDto(
+    entity: Car,
+    viewerId: string,
+  ): CarResponseDto | RestrictedCarResponseDto {
+    const full = CarMapper.toResponseDto(entity);
+    if (full.ownerId === viewerId) return full;
+
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { driverIds, gpsId, nfcId, ...restricted } = full;
+    return restricted;
   }
 
   static toPopulatedResponseDto(entity: Car): PopulatedCarResponseDto {

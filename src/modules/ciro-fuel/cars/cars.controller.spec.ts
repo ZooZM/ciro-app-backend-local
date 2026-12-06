@@ -1,12 +1,15 @@
 jest.mock('@nestjs/mapped-types', () => ({
   PartialType: (Base: new () => object) => class extends Base {},
+  OmitType: (Base: new () => object) => class extends Base {},
 }));
 
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { CarsController } from './cars.controller';
 import { CarsService } from './cars.service';
 import { CreateCarDto } from './dto/create-car.dto';
+import { CreateMyCarDto } from './dto/create-my-car.dto';
 import { UpdateCarDto } from './dto/update-car.dto';
 import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
 import { VehicleCategory } from './enum/vehicle-category.enum';
@@ -18,14 +21,20 @@ describe('CarsController', () => {
   let controller: CarsController;
   let carsService: {
     create: jest.Mock;
-    findAllByOwnerId: jest.Mock;
-    findById: jest.Mock;
-    update: jest.Mock;
-    remove: jest.Mock;
+    findPageByOwnerId: jest.Mock;
+    adminFindPageByOwnerId: jest.Mock;
+    findPageByDriverId: jest.Mock;
+    findViewable: jest.Mock;
+    findViewableByNfcId: jest.Mock;
+    updateOwned: jest.Mock;
+    removeOwned: jest.Mock;
+    removeDriver: jest.Mock;
     adminUpdate: jest.Mock;
+    adminRemove: jest.Mock;
   };
 
   const ownerId = '507f1f77bcf86cd799439011';
+  const req = { user: { userId: ownerId } };
   const carId = new Types.ObjectId('507f1f77bcf86cd799439012');
   const now = new Date('2026-01-01T00:00:00.000Z');
   const car: Car = {
@@ -45,94 +54,192 @@ describe('CarsController', () => {
     createdAt: now,
     updatedAt: now,
   };
-  const createCarDto: CreateCarDto = {
+  const createMyCarDto: CreateMyCarDto = {
     model: car.model,
     brand: car.brand,
     licensePlate: car.licensePlate,
     vehicleCategory: car.vehicleCategory,
     fuelType: car.fuelType,
     lifeTimeKilometers: car.lifeTimeKilometers,
-    image: car.image,
     isActive: true,
-    owner: ownerId,
     tankCapacity: car.tankCapacity,
+  };
+  const createCarDto: CreateCarDto = { ...createMyCarDto, owner: ownerId };
+  const query = { limit: 10 };
+  const page = { items: [car], nextCursor: 'next' };
+  const expectedPage = {
+    items: [CarMapper.toResponseDto(car)],
+    nextCursor: 'next',
   };
 
   beforeEach(async () => {
     carsService = {
       create: jest.fn(),
-      findAllByOwnerId: jest.fn(),
-      findById: jest.fn(),
-      update: jest.fn(),
-      remove: jest.fn(),
+      findPageByOwnerId: jest.fn(),
+      adminFindPageByOwnerId: jest.fn(),
+      findPageByDriverId: jest.fn(),
+      findViewable: jest.fn(),
+      findViewableByNfcId: jest.fn(),
+      updateOwned: jest.fn(),
+      removeOwned: jest.fn(),
+      removeDriver: jest.fn(),
       adminUpdate: jest.fn(),
+      adminRemove: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [CarsController],
-      providers: [{ provide: CarsService, useValue: carsService }],
+      providers: [
+        { provide: CarsService, useValue: carsService },
+        // AdminKeyGuard on the admin routes is instantiated with the module.
+        { provide: ConfigService, useValue: { get: jest.fn() } },
+      ],
     }).compile();
 
     controller = module.get<CarsController>(CarsController);
   });
 
-  it('creates a car', async () => {
+  it('creates a car owned by the caller', async () => {
     carsService.create.mockResolvedValue(car);
 
-    await expect(controller.create(createCarDto)).resolves.toEqual(
+    await expect(controller.create(req, createMyCarDto)).resolves.toEqual(
       CarMapper.toResponseDto(car),
     );
     expect(carsService.create).toHaveBeenCalledWith(createCarDto);
   });
 
-  it('lists cars by owner', async () => {
-    carsService.findAllByOwnerId.mockResolvedValue([car]);
+  it("lists the caller's cars as a page", async () => {
+    carsService.findPageByOwnerId.mockResolvedValue(page);
 
-    await expect(controller.findAllByOwnerId(ownerId)).resolves.toEqual([
-      CarMapper.toResponseDto(car),
-    ]);
-    expect(carsService.findAllByOwnerId).toHaveBeenCalledWith(ownerId);
+    await expect(controller.findMine(req, query)).resolves.toEqual(
+      expectedPage,
+    );
+    expect(carsService.findPageByOwnerId).toHaveBeenCalledWith(ownerId, query);
   });
 
-  it('gets a car by id', async () => {
-    const id = 'car-id';
-    carsService.findById.mockResolvedValue(car);
+  it('lists the cars the caller drives as a page', async () => {
+    carsService.findPageByDriverId.mockResolvedValue(page);
 
-    await expect(controller.findById(id)).resolves.toEqual(
+    await expect(controller.findDriving(req, query)).resolves.toEqual(
+      expectedPage,
+    );
+    expect(carsService.findPageByDriverId).toHaveBeenCalledWith(ownerId, query);
+  });
+
+  it('hides device ids and other drivers from a non-owner viewer', async () => {
+    const driverReq = { user: { userId: '507f1f77bcf86cd799439021' } };
+    carsService.findViewable.mockResolvedValue({
+      ...car,
+      nfcId: 'tag-1',
+      gpsId: 'gps-1',
+      drivers: [new Types.ObjectId('507f1f77bcf86cd799439021')],
+    });
+
+    const dto = await controller.findById(driverReq, 'car-id');
+
+    expect(dto).not.toHaveProperty('nfcId');
+    expect(dto).not.toHaveProperty('gpsId');
+    expect(dto).not.toHaveProperty('driverIds');
+    expect(dto).toMatchObject({ id: carId.toHexString(), ownerId });
+  });
+
+  it('resolves a QR code for a caller on the car', async () => {
+    carsService.findViewableByNfcId.mockResolvedValue(car);
+
+    await expect(
+      controller.findCarByQrCode(req, { qrCode: 'tag-1' }),
+    ).resolves.toEqual(CarMapper.toCarSummaryResponseDto(car));
+    expect(carsService.findViewableByNfcId).toHaveBeenCalledWith(
+      'tag-1',
+      ownerId,
+    );
+  });
+
+  it('gets a car the caller can view', async () => {
+    carsService.findViewable.mockResolvedValue(car);
+
+    await expect(controller.findById(req, 'car-id')).resolves.toEqual(
       CarMapper.toResponseDto(car),
     );
-    expect(carsService.findById).toHaveBeenCalledWith(id);
+    expect(carsService.findViewable).toHaveBeenCalledWith('car-id', ownerId);
   });
 
-  it('updates a car', async () => {
-    const id = 'car-id';
+  it("updates the caller's car", async () => {
     const updateCarDto: UpdateCarDto = { model: 'Corolla' };
-    carsService.update.mockResolvedValue(car);
+    carsService.updateOwned.mockResolvedValue(car);
 
-    await expect(controller.update(id, updateCarDto)).resolves.toEqual(
-      CarMapper.toResponseDto(car),
+    await expect(
+      controller.update(req, 'car-id', updateCarDto),
+    ).resolves.toEqual(CarMapper.toResponseDto(car));
+    expect(carsService.updateOwned).toHaveBeenCalledWith(
+      'car-id',
+      ownerId,
+      updateCarDto,
     );
-    expect(carsService.update).toHaveBeenCalledWith(id, updateCarDto);
   });
 
-  it('removes a car', async () => {
-    const id = 'car-id';
-    carsService.remove.mockResolvedValue(car);
+  it("removes a driver from the caller's car", async () => {
+    carsService.removeDriver.mockResolvedValue(car);
 
-    await expect(controller.remove(id)).resolves.toEqual(
+    await expect(
+      controller.removeDriver(req, 'car-id', 'driver-id'),
+    ).resolves.toEqual(CarMapper.toResponseDto(car));
+    expect(carsService.removeDriver).toHaveBeenCalledWith(
+      'car-id',
+      ownerId,
+      'driver-id',
+    );
+  });
+
+  it("removes the caller's car", async () => {
+    carsService.removeOwned.mockResolvedValue(car);
+
+    await expect(controller.remove(req, 'car-id')).resolves.toEqual(
       CarMapper.toResponseDto(car),
     );
-    expect(carsService.remove).toHaveBeenCalledWith(id);
+    expect(carsService.removeOwned).toHaveBeenCalledWith('car-id', ownerId);
+  });
+
+  it('admin-creates a car for any owner', async () => {
+    carsService.create.mockResolvedValue(car);
+
+    await expect(controller.adminCreate(createCarDto)).resolves.toEqual(
+      CarMapper.toResponseDto(car),
+    );
+    expect(carsService.create).toHaveBeenCalledWith(createCarDto);
+  });
+
+  it('admin-lists cars by owner as a page', async () => {
+    carsService.adminFindPageByOwnerId.mockResolvedValue(page);
+
+    await expect(
+      controller.adminFindAllByOwnerId(ownerId, query),
+    ).resolves.toEqual(expectedPage);
+    expect(carsService.adminFindPageByOwnerId).toHaveBeenCalledWith(
+      ownerId,
+      query,
+    );
   });
 
   it('admin-updates a car', async () => {
-    const id = 'car-id';
     const adminUpdateCarDto: AdminUpdateCarDto = { isGpsEnabled: true };
     carsService.adminUpdate.mockResolvedValue(car);
 
     await expect(
-      controller.adminUpdate(id, adminUpdateCarDto),
+      controller.adminUpdate('car-id', adminUpdateCarDto),
     ).resolves.toEqual(CarMapper.toResponseDto(car));
-    expect(carsService.adminUpdate).toHaveBeenCalledWith(id, adminUpdateCarDto);
+    expect(carsService.adminUpdate).toHaveBeenCalledWith(
+      'car-id',
+      adminUpdateCarDto,
+    );
+  });
+
+  it('admin-removes a car', async () => {
+    carsService.adminRemove.mockResolvedValue(car);
+
+    await expect(controller.adminRemove('car-id')).resolves.toEqual(
+      CarMapper.toResponseDto(car),
+    );
+    expect(carsService.adminRemove).toHaveBeenCalledWith('car-id');
   });
 });

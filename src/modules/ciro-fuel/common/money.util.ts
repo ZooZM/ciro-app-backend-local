@@ -1,6 +1,7 @@
 /** Converts to thousandths (liters and unit prices use up to 3 decimals). */
 export const toMilliUnits = (value: number): number => Math.round(value * 1000);
 
+/** SAR to halalas (1 SAR = 100), rounded to the nearest halala. */
 export const toCents = (amount: number): number => Math.round(amount * 100);
 
 /**

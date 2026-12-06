@@ -1,5 +1,5 @@
 import { FuelPricesResponseDto } from '../interface/fuel-prices-response.dto';
-import { FuelPrices } from '../schemas/fuel-prices.schmea';
+import { FuelPrices } from '../schemas/fuel-prices.schema';
 
 export class FuelPricesMapper {
   static toResponseDto(entity: FuelPrices): FuelPricesResponseDto {

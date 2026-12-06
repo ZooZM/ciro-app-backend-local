@@ -3,6 +3,7 @@ import { Types, Schema as MongooseSchema, HydratedDocument } from 'mongoose';
 import { Car } from '../../cars/schemas/car.schema';
 import { User } from '../../../users/schemas/user.schema';
 import { DriverInvitationStatus } from '../enum/driver-invitation-status.enum';
+import { DriverInvitationBatch } from './driver-invitation-batch.schema';
 
 export type DriverInvitationDocument = HydratedDocument<DriverInvitation>;
 export type DriverInvitationLean = DriverInvitation & { _id: Types.ObjectId };
@@ -28,6 +29,14 @@ export class DriverInvitation {
   })
   status: DriverInvitationStatus;
 
+  /** Set when the invitation was sent in a batch with a `maxAccepted` limit. */
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: DriverInvitationBatch.name,
+    required: false,
+  })
+  batch?: Types.ObjectId;
+
   createdAt: Date;
   updatedAt: Date;
 }
@@ -35,4 +44,23 @@ export class DriverInvitation {
 export const DriverInvitationSchema =
   SchemaFactory.createForClass(DriverInvitation);
 
-DriverInvitationSchema.index({ owner: 1, driver: 1, car: 1 }, { unique: true });
+// At most one unanswered invitation per (owner, driver, car). Answered ones
+// are history, so the same driver can be invited again after a rejection.
+DriverInvitationSchema.index(
+  { owner: 1, driver: 1, car: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: DriverInvitationStatus.SENT },
+    name: 'one_pending_invitation',
+  },
+);
+// Paginated sent / received lists, newest first.
+DriverInvitationSchema.index({ owner: 1, createdAt: -1, _id: -1 });
+DriverInvitationSchema.index({ driver: 1, createdAt: -1, _id: -1 });
+// Cascade cleanup of a car's open invitations.
+DriverInvitationSchema.index({ car: 1, status: 1 });
+// Expiring a full batch's remaining invitations.
+DriverInvitationSchema.index(
+  { batch: 1, status: 1 },
+  { partialFilterExpression: { batch: { $exists: true } } },
+);

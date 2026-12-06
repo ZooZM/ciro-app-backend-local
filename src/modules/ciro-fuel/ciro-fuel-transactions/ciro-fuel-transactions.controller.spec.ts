@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { CiroFuelTransactionsController } from './ciro-fuel-transactions.controller';
@@ -12,11 +13,16 @@ describe('CiroFuelTransactionsController', () => {
   const service = {
     create: jest.fn(),
     findById: jest.fn(),
-    findAllByOwnerId: jest.fn(),
+    findPageByOwnerId: jest.fn(),
+    findPageByDriverId: jest.fn(),
+    findByIdFor: jest.fn(),
   };
+  const userId = '507f1f77bcf86cd799439014';
+  const req = { user: { userId } };
   const transaction: CiroFuelTransaction = {
     _id: '3f2b6c1e-8a4d-4f7e-9b1a-2c3d4e5f6a7b',
     amountPaid: 20,
+    amountHalalas: 2000,
     amountRefueled: 5,
     station: new Types.ObjectId('507f1f77bcf86cd799439011'),
     car: new Types.ObjectId('507f1f77bcf86cd799439012'),
@@ -39,6 +45,8 @@ describe('CiroFuelTransactionsController', () => {
           provide: CiroFuelTransactionsService,
           useValue: service,
         },
+        // AdminKeyGuard on the admin routes is instantiated with the module.
+        { provide: ConfigService, useValue: { get: jest.fn() } },
       ],
     }).compile();
 
@@ -51,20 +59,70 @@ describe('CiroFuelTransactionsController', () => {
     expect(controller).toBeDefined();
   });
 
-  it('maps a transaction response', async () => {
-    service.findById.mockResolvedValue(transaction);
+  it('gets a transaction the caller is part of', async () => {
+    service.findByIdFor.mockResolvedValue(transaction);
 
-    await expect(controller.findById(transaction._id)).resolves.toEqual(
+    await expect(controller.findById(req, transaction._id)).resolves.toEqual(
       CiroFuelTransactionMapper.toResponseDto(transaction),
     );
-    expect(service.findById).toHaveBeenCalledWith(transaction._id);
+    expect(service.findByIdFor).toHaveBeenCalledWith(transaction._id, userId);
   });
 
-  it('maps transaction lists to response DTOs', async () => {
-    service.findAllByOwnerId.mockResolvedValue([transaction]);
+  describe('lists', () => {
+    const query = { limit: 10 };
+    const page = { items: [transaction], nextCursor: 'next' };
+    const expectedPage = {
+      items: CiroFuelTransactionMapper.toResponseDtos([transaction]),
+      nextCursor: 'next',
+    };
 
-    await expect(
-      controller.findAllByOwnerId(transaction.owner.toString()),
-    ).resolves.toEqual(CiroFuelTransactionMapper.toResponseDtos([transaction]));
+    it("lists a page of the caller's paid transactions", async () => {
+      service.findPageByOwnerId.mockResolvedValue(page);
+
+      await expect(controller.findMine(req, query)).resolves.toEqual(
+        expectedPage,
+      );
+      expect(service.findPageByOwnerId).toHaveBeenCalledWith(userId, query);
+    });
+
+    it("lists a page of the caller's driven transactions", async () => {
+      service.findPageByDriverId.mockResolvedValue(page);
+
+      await expect(controller.findDriven(req, query)).resolves.toEqual(
+        expectedPage,
+      );
+      expect(service.findPageByDriverId).toHaveBeenCalledWith(userId, query);
+    });
+
+    it('hides the payment internals from users', async () => {
+      service.findPageByOwnerId.mockResolvedValue(page);
+
+      const result = await controller.findMine(req, query);
+
+      expect(result.items[0]).not.toHaveProperty('paymentAttempt');
+      expect(result.items[0]).not.toHaveProperty('failureReason');
+    });
+
+    it('admin-lists a page of transactions by owner', async () => {
+      service.findPageByOwnerId.mockResolvedValue(page);
+      const ownerId = transaction.owner.toString();
+
+      await expect(
+        controller.findAllByOwnerId(ownerId, query),
+      ).resolves.toEqual({
+        items: [CiroFuelTransactionMapper.toAdminResponseDto(transaction)],
+        nextCursor: 'next',
+      });
+      expect(service.findPageByOwnerId).toHaveBeenCalledWith(ownerId, query);
+    });
+  });
+
+  it('admin-gets any transaction', async () => {
+    service.findById.mockResolvedValue(transaction);
+
+    await expect(controller.adminFindById(transaction._id)).resolves.toEqual(
+      CiroFuelTransactionMapper.toAdminResponseDto(transaction),
+    );
+    expect(service.findById).toHaveBeenCalledWith(transaction._id);
   });
 });

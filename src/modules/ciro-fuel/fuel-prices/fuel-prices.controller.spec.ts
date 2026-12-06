@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { FuelPricesController } from './fuel-prices.controller';
 import { FuelPricesService } from './fuel-prices.service';
@@ -38,7 +39,11 @@ describe('FuelPricesController', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [FuelPricesController],
-      providers: [{ provide: FuelPricesService, useValue: fuelPricesService }],
+      providers: [
+        { provide: FuelPricesService, useValue: fuelPricesService },
+        // AdminKeyGuard on the update route is instantiated with the module.
+        { provide: ConfigService, useValue: { get: jest.fn() } },
+      ],
     }).compile();
 
     controller = module.get<FuelPricesController>(FuelPricesController);

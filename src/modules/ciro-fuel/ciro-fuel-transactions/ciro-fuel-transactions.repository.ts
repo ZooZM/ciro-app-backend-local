@@ -1,19 +1,54 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { randomUUID } from 'crypto';
-import { Model, Types } from 'mongoose';
+import { Model, Types, UpdateQuery } from 'mongoose';
 import { CreateCiroFuelTransactionDto } from './dto/create-ciro-fuel-transaction.dto';
 import {
   CiroFuelTransaction,
   CiroFuelTransactionDocument,
+  CiroFuelTransactionLean,
 } from './schemas/ciro-fuel-transaction.schema';
 import { TransactionStatus } from './enum/transaction-status.enum';
+import { PaymentFailureReason } from './enum/payment-failure-reason.enum';
+import { CursorQuery, Page, paginate } from '../common/pagination';
+import {
+  PaymentVerification,
+  PaymentVerificationDocument,
+} from '../payment-verifications/schemas/payment-verification.schema';
+import { PaymentVerificationStatus } from '../payment-verifications/enum/payment-verification-status.enum';
+
+/** An accepted verification as the outbox sweep reads it. */
+export type AcceptedVerification = PaymentVerification & {
+  _id: Types.ObjectId;
+};
+
+/**
+ * Pending work, or a PROCESSING claim whose lease expired (or that never
+ * recorded its start). Shared by the claim and the recovery sweep.
+ */
+function claimableFilter(staleBefore: Date) {
+  return {
+    $or: [
+      { status: TransactionStatus.PENDING },
+      {
+        status: TransactionStatus.PROCESSING,
+        paymentProcessingStartedAt: { $lt: staleBefore },
+      },
+      {
+        status: TransactionStatus.PROCESSING,
+        paymentProcessingStartedAt: { $exists: false },
+      },
+    ],
+  };
+}
 
 @Injectable()
 export class CiroFuelTransactionsRepository {
   constructor(
     @InjectModel(CiroFuelTransaction.name)
     private readonly ciroFuelTransactionsModel: Model<CiroFuelTransactionDocument>,
+    @InjectModel(PaymentVerification.name)
+    private readonly paymentVerificationsModel: Model<PaymentVerificationDocument>,
   ) {}
 
   /**
@@ -22,7 +57,7 @@ export class CiroFuelTransactionsRepository {
    */
   async create(
     createCiroFuelTransactionDto: CreateCiroFuelTransactionDto,
-  ): Promise<CiroFuelTransactionDocument> {
+  ): Promise<CiroFuelTransactionLean> {
     const { station, car, driver, owner, paymentVerification, ...rest } =
       createCiroFuelTransactionDto;
     const paymentVerificationId = new Types.ObjectId(paymentVerification);
@@ -49,6 +84,7 @@ export class CiroFuelTransactionsRepository {
           setDefaultsOnInsert: true,
         },
       )
+      .lean<CiroFuelTransactionLean>()
       .exec();
     if (!transaction) {
       throw new Error('Fuel transaction upsert did not return a document');
@@ -56,40 +92,43 @@ export class CiroFuelTransactionsRepository {
     return transaction;
   }
 
-  findById(id: string): Promise<CiroFuelTransactionDocument | null> {
-    return this.ciroFuelTransactionsModel.findById(id).exec();
+  findById(id: string): Promise<CiroFuelTransactionLean | null> {
+    return this.ciroFuelTransactionsModel
+      .findById(id)
+      .lean<CiroFuelTransactionLean>()
+      .exec();
   }
 
-  findAllByOwnerId(ownerId: string): Promise<CiroFuelTransactionDocument[]> {
-    return this.ciroFuelTransactionsModel.find({ owner: ownerId }).exec();
+  /** Index: `{ owner: 1, createdAt: -1, _id: -1 }`. */
+  findPageByOwnerId(
+    ownerId: string,
+    query: CursorQuery,
+  ): Promise<Page<CiroFuelTransactionLean>> {
+    return this.findPage({ owner: new Types.ObjectId(ownerId) }, query);
+  }
+
+  /** Index: `{ driver: 1, createdAt: -1, _id: -1 }`. */
+  findPageByDriverId(
+    driverId: string,
+    query: CursorQuery,
+  ): Promise<Page<CiroFuelTransactionLean>> {
+    return this.findPage({ driver: new Types.ObjectId(driverId) }, query);
   }
 
   /**
    * Atomically claims pending work or a processing transaction whose lease
-   * expired. Returns null when another worker owns a fresh claim or it is done.
+   * expired, and starts a new attempt. Returns null when another worker owns
+   * a fresh claim or the payment is done.
    */
   claimForPayment(
     id: string,
     staleBefore: Date,
-  ): Promise<CiroFuelTransactionDocument | null> {
-    // Keep eligibility and the claim in one atomic update so workers cannot
-    // both acquire the same fresh processing lease.
+  ): Promise<CiroFuelTransactionLean | null> {
+    // Eligibility and the claim in one atomic update, so two workers cannot
+    // both acquire the same fresh lease.
     return this.ciroFuelTransactionsModel
       .findOneAndUpdate(
-        {
-          _id: id,
-          $or: [
-            { status: TransactionStatus.PENDING },
-            {
-              status: TransactionStatus.PROCESSING,
-              paymentProcessingStartedAt: { $lt: staleBefore },
-            },
-            {
-              status: TransactionStatus.PROCESSING,
-              paymentProcessingStartedAt: { $exists: false },
-            },
-          ],
-        },
+        { _id: id, ...claimableFilter(staleBefore) },
         {
           $set: {
             status: TransactionStatus.PROCESSING,
@@ -99,91 +138,138 @@ export class CiroFuelTransactionsRepository {
         },
         { returnDocument: 'after', runValidators: true },
       )
+      .lean<CiroFuelTransactionLean>()
       .exec();
   }
 
   markTransferSucceeded(
     id: string,
+    attempt: number,
     providerReference: string,
-  ): Promise<CiroFuelTransactionDocument | null> {
-    return this.ciroFuelTransactionsModel
-      .findOneAndUpdate(
-        { _id: id, status: TransactionStatus.PROCESSING },
-        {
-          $set: {
-            transferSucceededAt: new Date(),
-            transferProviderReference: providerReference,
-          },
-        },
-        { returnDocument: 'after', runValidators: true },
-      )
-      .exec();
+  ): Promise<CiroFuelTransactionLean | null> {
+    return this.transition(id, attempt, {
+      $set: {
+        transferSucceededAt: new Date(),
+        transferProviderReference: providerReference,
+      },
+    });
   }
 
   markPaymentCompleted(
     id: string,
-  ): Promise<CiroFuelTransactionDocument | null> {
-    return this.ciroFuelTransactionsModel
-      .findOneAndUpdate(
-        { _id: id, status: TransactionStatus.PROCESSING },
-        {
-          $set: { status: TransactionStatus.COMPLETED },
-          $unset: { paymentProcessingStartedAt: 1 },
-        },
-        { returnDocument: 'after', runValidators: true },
-      )
-      .exec();
+    attempt: number,
+  ): Promise<CiroFuelTransactionLean | null> {
+    return this.transition(id, attempt, {
+      $set: { status: TransactionStatus.COMPLETED },
+      $unset: { paymentProcessingStartedAt: 1 },
+    });
   }
 
-  markPaymentFailed(id: string): Promise<CiroFuelTransactionDocument | null> {
-    return this.ciroFuelTransactionsModel
-      .findOneAndUpdate(
-        { _id: id, status: TransactionStatus.PROCESSING },
-        {
-          $set: { status: TransactionStatus.FAILED },
-          $unset: { paymentProcessingStartedAt: 1 },
-        },
-        { returnDocument: 'after', runValidators: true },
-      )
-      .exec();
+  markPaymentFailed(
+    id: string,
+    attempt: number,
+    reason: PaymentFailureReason,
+  ): Promise<CiroFuelTransactionLean | null> {
+    return this.transition(id, attempt, {
+      $set: { status: TransactionStatus.FAILED, failureReason: reason },
+      $unset: { paymentProcessingStartedAt: 1 },
+    });
   }
 
   returnPaymentToPending(
     id: string,
-  ): Promise<CiroFuelTransactionDocument | null> {
-    return this.ciroFuelTransactionsModel
-      .findOneAndUpdate(
-        { _id: id, status: TransactionStatus.PROCESSING },
+    attempt: number,
+  ): Promise<CiroFuelTransactionLean | null> {
+    return this.transition(id, attempt, {
+      $set: { status: TransactionStatus.PENDING },
+      $unset: { paymentProcessingStartedAt: 1 },
+    });
+  }
+
+  /**
+   * Ids of pending work and abandoned claims, for the recovery sweep. The
+   * worker's claim decides ownership; this only discovers candidates.
+   * Index: `{ status: 1, paymentProcessingStartedAt: 1 }`.
+   */
+  async findIdsNeedingPaymentProcessing(
+    staleBefore: Date,
+    limit: number,
+  ): Promise<string[]> {
+    const rows = await this.ciroFuelTransactionsModel
+      .find(claimableFilter(staleBefore), { _id: 1 })
+      .limit(limit)
+      .lean<{ _id: string }[]>()
+      .exec();
+    return rows.map(({ _id }) => String(_id));
+  }
+
+  /**
+   * Accepted verifications completed between `from` and `to` that have no
+   * fuel transaction: the handoff after acceptance did not finish.
+   * Indexes: verifications `{ status: 1, completedAt: 1 }`, transactions
+   * `{ paymentVerification: 1 }` (unique).
+   */
+  findAcceptedVerificationsWithoutTransaction(
+    from: Date,
+    to: Date,
+    limit: number,
+  ): Promise<AcceptedVerification[]> {
+    return this.paymentVerificationsModel
+      .aggregate<AcceptedVerification>([
         {
-          $set: { status: TransactionStatus.PENDING },
-          $unset: { paymentProcessingStartedAt: 1 },
+          $match: {
+            status: PaymentVerificationStatus.ACCEPTED,
+            completedAt: { $gte: from, $lt: to },
+          },
         },
-        { returnDocument: 'after', runValidators: true },
-      )
+        {
+          $lookup: {
+            from: this.ciroFuelTransactionsModel.collection.collectionName,
+            localField: '_id',
+            foreignField: 'paymentVerification',
+            as: 'fuelTransactions',
+          },
+        },
+        { $match: { fuelTransactions: { $size: 0 } } },
+        { $project: { fuelTransactions: 0 } },
+        { $limit: limit },
+      ])
       .exec();
   }
 
-  /** Returns IDs for pending work and processing claims eligible for recovery. */
-  async findIdsNeedingPaymentProcessing(staleBefore: Date): Promise<string[]> {
-    const transactions = await this.ciroFuelTransactionsModel
-      .find({
-        // The worker's follow-up claim decides ownership; this query only
-        // discovers pending or abandoned work for the recovery sweep.
-        $or: [
-          { status: TransactionStatus.PENDING },
-          {
-            status: TransactionStatus.PROCESSING,
-            paymentProcessingStartedAt: { $lt: staleBefore },
-          },
-          {
-            status: TransactionStatus.PROCESSING,
-            paymentProcessingStartedAt: { $exists: false },
-          },
-        ],
-      })
-      .select('_id')
-      .lean()
+  private findPage(
+    filter: Record<string, unknown>,
+    query: CursorQuery,
+  ): Promise<Page<CiroFuelTransactionLean>> {
+    // `_id` is a UUID string here, not an ObjectId.
+    return paginate<CiroFuelTransactionDocument, CiroFuelTransactionLean>(
+      this.ciroFuelTransactionsModel,
+      filter,
+      query,
+      { idType: 'string' },
+    );
+  }
+
+  /**
+   * Fenced update: applies only while this attempt still owns the claim, so
+   * a worker whose lease was taken over cannot overwrite the new owner.
+   */
+  private transition(
+    id: string,
+    attempt: number,
+    update: UpdateQuery<CiroFuelTransactionDocument>,
+  ): Promise<CiroFuelTransactionLean | null> {
+    return this.ciroFuelTransactionsModel
+      .findOneAndUpdate(
+        {
+          _id: id,
+          status: TransactionStatus.PROCESSING,
+          paymentAttempt: attempt,
+        },
+        update,
+        { returnDocument: 'after', runValidators: true },
+      )
+      .lean<CiroFuelTransactionLean>()
       .exec();
-    return transactions.map(({ _id }) => _id.toString());
   }
 }

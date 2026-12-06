@@ -21,15 +21,19 @@ describe('OwnerDriversService', () => {
   let service: OwnerDriversService;
   let ownerDriversRepository: {
     create: jest.Mock;
-    findAll: jest.Mock;
+    findPage: jest.Mock;
     findById: jest.Mock;
     findByOwnerId: jest.Mock;
     existsByOwnerId: jest.Mock;
     addDriver: jest.Mock;
     removeDriver: jest.Mock;
     delete: jest.Mock;
+    findOwnersByDriverId: jest.Mock;
+    pullDriversFromOwnerCars: jest.Mock;
+    runInTransaction: jest.Mock;
   };
   let usersService: { exists: jest.Mock };
+  const session = {};
 
   const id = '507f1f77bcf86cd799439099';
   const ownerId = '507f1f77bcf86cd799439011';
@@ -50,13 +54,16 @@ describe('OwnerDriversService', () => {
   beforeEach(async () => {
     ownerDriversRepository = {
       create: jest.fn().mockResolvedValue(ownerDrivers),
-      findAll: jest.fn(),
+      findPage: jest.fn(),
       findById: jest.fn(),
       findByOwnerId: jest.fn(),
       existsByOwnerId: jest.fn().mockResolvedValue(null),
       addDriver: jest.fn().mockResolvedValue(ownerDrivers),
       removeDriver: jest.fn(),
       delete: jest.fn(),
+      findOwnersByDriverId: jest.fn(),
+      pullDriversFromOwnerCars: jest.fn(),
+      runInTransaction: jest.fn((fn: (s: unknown) => unknown) => fn(session)),
     };
     usersService = { exists: jest.fn().mockResolvedValue(true) };
 
@@ -174,10 +181,13 @@ describe('OwnerDriversService', () => {
     });
   });
 
-  it('lists all owner drivers', async () => {
-    ownerDriversRepository.findAll.mockResolvedValue([ownerDrivers]);
+  it('lists a page of owner drivers', async () => {
+    const query = { limit: 10 };
+    const page = { items: [ownerDrivers], nextCursor: null };
+    ownerDriversRepository.findPage.mockResolvedValue(page);
 
-    await expect(service.findAll()).resolves.toEqual([ownerDrivers]);
+    await expect(service.findPage(query)).resolves.toBe(page);
+    expect(ownerDriversRepository.findPage).toHaveBeenCalledWith(query);
   });
 
   describe('findOne', () => {
@@ -263,7 +273,7 @@ describe('OwnerDriversService', () => {
       ownerDriversRepository.findByOwnerId.mockResolvedValue(ownerDrivers);
     });
 
-    it('removes an assigned driver', async () => {
+    it("removes an assigned driver from the list and the owner's cars", async () => {
       const updated = { ...ownerDrivers, drivers: [] };
       ownerDriversRepository.removeDriver.mockResolvedValue(updated);
 
@@ -273,7 +283,11 @@ describe('OwnerDriversService', () => {
       expect(ownerDriversRepository.removeDriver).toHaveBeenCalledWith(
         ownerId,
         driverId,
+        session,
       );
+      expect(
+        ownerDriversRepository.pullDriversFromOwnerCars,
+      ).toHaveBeenCalledWith(ownerId, [driverId], session);
     });
 
     it('throws when the owner has no list', async () => {
@@ -302,11 +316,14 @@ describe('OwnerDriversService', () => {
   });
 
   describe('remove', () => {
-    it('returns the removed list', async () => {
+    it("returns the removed list and takes its drivers off the owner's cars", async () => {
       ownerDriversRepository.delete.mockResolvedValue(ownerDrivers);
 
       await expect(service.remove(id)).resolves.toBe(ownerDrivers);
-      expect(ownerDriversRepository.delete).toHaveBeenCalledWith(id);
+      expect(ownerDriversRepository.delete).toHaveBeenCalledWith(id, session);
+      expect(
+        ownerDriversRepository.pullDriversFromOwnerCars,
+      ).toHaveBeenCalledWith(ownerId, [driverId], session);
     });
 
     it('throws when not found', async () => {
@@ -315,6 +332,34 @@ describe('OwnerDriversService', () => {
       await expect(service.remove(id)).rejects.toThrow(
         new NotFoundException(OWNER_DRIVERS_NOT_FOUND),
       );
+      expect(
+        ownerDriversRepository.pullDriversFromOwnerCars,
+      ).not.toHaveBeenCalled();
     });
+  });
+
+  describe('findDriverIds', () => {
+    it("returns the owner's driver ids", async () => {
+      ownerDriversRepository.findByOwnerId.mockResolvedValue(ownerDrivers);
+
+      await expect(service.findDriverIds(ownerId)).resolves.toEqual([driverId]);
+    });
+
+    it('returns an empty list when the owner has none', async () => {
+      ownerDriversRepository.findByOwnerId.mockResolvedValue(null);
+
+      await expect(service.findDriverIds(ownerId)).resolves.toEqual([]);
+    });
+  });
+
+  it('returns the owners a driver drives for', async () => {
+    ownerDriversRepository.findOwnersByDriverId.mockResolvedValue([
+      { owner: ownerDrivers.owner },
+    ]);
+
+    await expect(service.findOwnerIds(driverId)).resolves.toEqual([ownerId]);
+    expect(ownerDriversRepository.findOwnersByDriverId).toHaveBeenCalledWith(
+      driverId,
+    );
   });
 });
