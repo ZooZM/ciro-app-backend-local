@@ -12,6 +12,7 @@ describe('CiroFuelTransactionsController', () => {
   const service = {
     create: jest.fn(),
     findById: jest.fn(),
+    findDetailById: jest.fn(),
     findAllByOwnerId: jest.fn(),
   };
   const transaction: CiroFuelTransaction = {
@@ -52,12 +53,12 @@ describe('CiroFuelTransactionsController', () => {
   });
 
   it('maps a transaction response', async () => {
-    service.findById.mockResolvedValue(transaction);
+    service.findDetailById.mockResolvedValue(transaction);
 
     await expect(controller.findById(transaction._id)).resolves.toEqual(
-      CiroFuelTransactionMapper.toResponseDto(transaction),
+      CiroFuelTransactionMapper.toDetailResponseDto(transaction),
     );
-    expect(service.findById).toHaveBeenCalledWith(transaction._id);
+    expect(service.findDetailById).toHaveBeenCalledWith(transaction._id);
   });
 
   it('maps transaction lists to response DTOs', async () => {

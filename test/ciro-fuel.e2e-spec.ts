@@ -805,4 +805,74 @@ describe('Ciro Fuel session (e2e)', () => {
         .expect(403);
     });
   });
+
+  describe('owner reads a driver session (B-16)', () => {
+    it('populated detail, images and the session are readable by the owner only', async () => {
+      const car = await newCar();
+      const inv = await request(server)
+        .post('/driver-invitations')
+        .set(owner.auth)
+        .send({ owner: owner.id, driver: driver.id, car: car.id })
+        .expect(201);
+      await request(server)
+        .put(`/driver-invitations/${inv.body.data.id}/accept`)
+        .set(driver.auth)
+        .expect(200);
+
+      const started = await start(driver, car.tag).expect(201);
+      const id = (started.body.data as { id: string }).id;
+      await runToAfter(driver, id);
+      const done = await request(server)
+        .post(`/payment-verification/${id}/complete`)
+        .set(driver.auth)
+        .expect(200);
+      const txId = done.body.data.fuelTransaction.id as string;
+
+      const detail = await request(server)
+        .get(`/ciro-fuel-transactions/${txId}`)
+        .set(owner.auth)
+        .expect(200);
+      expect(detail.body.data).toMatchObject({
+        id: txId,
+        car: { id: car.id, brand: 'Toyota', licensePlate: expect.any(String) },
+        driver: { id: driver.id },
+        station: { name: 'Ciro Station', address: 'Olaya' },
+        unitPrice: 2.33,
+        readings: {
+          before: { odometerKm: 152340, distanceToEmptyKm: 80 },
+          after: { odometerKm: 152342, distanceToEmptyKm: 610 },
+        },
+        evidence: { dashboardBefore: true, pump: true, dashboardAfter: true },
+      });
+      expect(JSON.stringify(detail.body)).not.toContain('ocrRaw');
+
+      // The owner reads the session and its three images (JPEG).
+      await request(server)
+        .get(`/payment-verification/${id}`)
+        .set(owner.auth)
+        .expect(200);
+      for (const kind of ['dashboard-before', 'pump', 'dashboard-after']) {
+        const img = await request(server)
+          .get(`/payment-verification/${id}/images/${kind}`)
+          .set(owner.auth)
+          .expect(200);
+        expect(img.headers['content-type']).toContain('image/jpeg');
+      }
+
+      // A stranger gets 404 for the session and its images.
+      await request(server)
+        .get(`/payment-verification/${id}`)
+        .set(stranger.auth)
+        .expect(404);
+      await request(server)
+        .get(`/payment-verification/${id}/images/pump`)
+        .set(stranger.auth)
+        .expect(404);
+      // The owner still cannot write to the driver's session.
+      await request(server)
+        .post(`/payment-verification/${id}/complete`)
+        .set(owner.auth)
+        .expect(404);
+    }, 60_000);
+  });
 });

@@ -23,7 +23,8 @@ export class CiroFuelTransactionsController {
   @UseGuards(JwtAuthGuard, TransactionPartyGuard)
   @Get(':id')
   async findById(@Param('id') id: string) {
-    const transaction = await this.ciroFuelTransactionsService.findById(id);
-    return CiroFuelTransactionMapper.toResponseDto(transaction);
+    const transaction =
+      await this.ciroFuelTransactionsService.findDetailById(id);
+    return CiroFuelTransactionMapper.toDetailResponseDto(transaction);
   }
 }

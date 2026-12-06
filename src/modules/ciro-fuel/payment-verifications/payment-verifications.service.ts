@@ -177,6 +177,30 @@ export class PaymentVerificationsService {
   }
 
   /**
+   * B-16: read access for the driver and for the car's owner. Everyone else
+   * gets the same 404 as a missing session. Writes still go through [get].
+   */
+  async getForDriverOrOwner(
+    id: string,
+    userId: string,
+  ): Promise<PaymentVerificationDocument> {
+    this.validateId(id);
+    const verification =
+      await this.paymentVerificationsRepository.findByIdForDriverOrOwner(
+        id,
+        userId,
+      );
+    if (!verification) {
+      throw fuelException(
+        NotFoundException,
+        FuelErrorCode.NOT_FOUND,
+        'Payment verification not found',
+      );
+    }
+    return verification;
+  }
+
+  /**
    * The caller's open session (non-final, not idle past the TTL), or null (B-13).
    */
   findActiveForDriver(
@@ -543,7 +567,7 @@ export class PaymentVerificationsService {
     if (!Object.prototype.hasOwnProperty.call(IMAGE_FIELDS, kind)) {
       throw new BadRequestException('Unknown image type');
     }
-    const verification = await this.get(id, driverId);
+    const verification = await this.getForDriverOrOwner(id, driverId);
     const url = verification[IMAGE_FIELDS[kind as ImageKind]];
     if (!url) throw new NotFoundException('Image has not been uploaded yet');
 

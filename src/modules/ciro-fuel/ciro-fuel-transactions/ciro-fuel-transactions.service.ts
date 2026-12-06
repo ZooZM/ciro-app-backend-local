@@ -3,7 +3,10 @@ import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import { CreateCiroFuelTransactionDto } from './dto/create-ciro-fuel-transaction.dto';
 import { CiroFuelTransactionsRepository } from './ciro-fuel-transactions.repository';
-import type { CiroFuelTransactionDocument } from './schemas/ciro-fuel-transaction.schema';
+import type {
+  CiroFuelTransaction,
+  CiroFuelTransactionDocument,
+} from './schemas/ciro-fuel-transaction.schema';
 import { TransactionsService } from '../../transactions/transactions.service';
 import { TransactionType } from '../../transactions/enum/transaction-type.enum';
 import {
@@ -50,6 +53,16 @@ export class CiroFuelTransactionsService {
       throw new NotFoundException('Fuel transaction not found');
     }
 
+    return transaction;
+  }
+
+  /** B-16 */
+  async findDetailById(id: string): Promise<CiroFuelTransaction> {
+    const transaction =
+      await this.ciroFuelTransactionsRepository.findDetailById(id);
+    if (!transaction) {
+      throw new NotFoundException('Fuel transaction not found');
+    }
     return transaction;
   }
 

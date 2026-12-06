@@ -100,10 +100,11 @@ export class paymentVerificationsController {
 
   @Get(':id')
   async get(@Request() req: AuthenticatedRequest, @Param('id') id: string) {
-    const verification = await this.paymentVerificationsService.get(
-      id,
-      req.user.userId,
-    );
+    const verification =
+      await this.paymentVerificationsService.getForDriverOrOwner(
+        id,
+        req.user.userId,
+      );
     return this.paymentVerificationsService.toResponse(verification);
   }
 

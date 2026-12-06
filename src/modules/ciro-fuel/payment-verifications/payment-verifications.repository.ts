@@ -65,6 +65,19 @@ export class PaymentVerificationsRepository {
       .exec();
   }
 
+  /** B-16: the driver, or the owner of the car at the time of the session. */
+  findByIdForDriverOrOwner(
+    id: string,
+    userId: string,
+  ): Promise<PaymentVerificationDocument | null> {
+    return this.paymentVerificationModel
+      .findOne({
+        _id: id,
+        $or: [{ driver: userId }, { carOwnerIdSnapshot: userId }],
+      })
+      .exec();
+  }
+
   /**
    * Atomic transition: only applies if the session is at the expected status
    * and has not been idle longer than the allowed window.

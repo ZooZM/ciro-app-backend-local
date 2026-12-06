@@ -98,6 +98,7 @@ describe('PaymentVerificationsService', () => {
       create: jest
         .fn()
         .mockResolvedValue(verification(PaymentVerificationStatus.NFC_SCANNED)),
+      findByIdForDriverOrOwner: jest.fn(),
       findByIdForDriver: jest
         .fn()
         .mockResolvedValue(
@@ -638,6 +639,45 @@ describe('PaymentVerificationsService', () => {
       expect(await codeOf(service.complete(verificationId, driverId))).toBe(
         'FUEL_PRICES_UNAVAILABLE',
       );
+    });
+  });
+
+  describe('owner read access (B-16)', () => {
+    const codeOf = async (p: Promise<unknown>) => {
+      try {
+        await p;
+      } catch (e) {
+        return (e as { getResponse: () => { error?: string } }).getResponse()
+          .error;
+      }
+      return undefined;
+    };
+
+    it('the driver or the car owner can read the session', async () => {
+      const v = verification(PaymentVerificationStatus.ACCEPTED);
+      repository.findByIdForDriverOrOwner.mockResolvedValue(v);
+      await expect(
+        service.getForDriverOrOwner(verificationId, 'owner-id'),
+      ).resolves.toBe(v);
+      expect(repository.findByIdForDriverOrOwner).toHaveBeenCalledWith(
+        verificationId,
+        'owner-id',
+      );
+    });
+
+    it('anyone else gets 404', async () => {
+      repository.findByIdForDriverOrOwner.mockResolvedValue(null);
+      expect(
+        await codeOf(service.getForDriverOrOwner(verificationId, 'stranger')),
+      ).toBe('FUEL_NOT_FOUND');
+    });
+
+    it('writes still need the driver: get() ignores the owner', async () => {
+      repository.findByIdForDriver.mockResolvedValue(null);
+      expect(await codeOf(service.get(verificationId, 'owner-id'))).toBe(
+        'FUEL_NOT_FOUND',
+      );
+      expect(repository.findByIdForDriverOrOwner).not.toHaveBeenCalled();
     });
   });
 });

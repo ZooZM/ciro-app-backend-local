@@ -8,7 +8,7 @@ import { PaymentVerification } from '../schemas/payment-verification.schema';
 
 export class PaymentVerificationMapper {
   /** `ocrRaw` is stored for audit and never returned. */
-  private static readings(entity: PaymentVerification): {
+  static readings(entity: PaymentVerification): {
     before?: DashboardReadingResponse;
     after?: DashboardReadingResponse;
   } {

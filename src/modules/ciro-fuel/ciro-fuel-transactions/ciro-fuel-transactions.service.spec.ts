@@ -1,3 +1,6 @@
+import { Types } from 'mongoose';
+import { NotFoundException } from '@nestjs/common';
+import { CiroFuelTransactionMapper } from './mapper/ciro-fuel-transaction.mapper';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getQueueToken } from '@nestjs/bullmq';
 import { CiroFuelTransactionsService } from './ciro-fuel-transactions.service';
@@ -17,6 +20,7 @@ describe('CiroFuelTransactionsService', () => {
   const repository = {
     create: jest.fn(),
     findById: jest.fn(),
+    findDetailById: jest.fn(),
     findAllByOwnerId: jest.fn(),
   };
 
@@ -91,5 +95,92 @@ describe('CiroFuelTransactionsService', () => {
 
     await expect(service.findAllByOwnerId(ownerId)).resolves.toBe(transactions);
     expect(repository.findAllByOwnerId).toHaveBeenCalledWith(ownerId);
+  });
+
+  describe('detail (B-16)', () => {
+    const oid = () => new Types.ObjectId();
+    const detail = () => ({
+      _id: 'tx-1',
+      amountPaid: 104.2,
+      amountRefueled: 44.72,
+      station: { _id: oid(), name: 'Ciro Station', address: 'Olaya' },
+      car: {
+        _id: oid(),
+        brand: 'Toyota',
+        model: 'Camry',
+        licensePlate: 'ABC1234',
+        image: '/c.jpg',
+      },
+      driver: { _id: oid(), name: 'Sara', avatarUrl: '/s.png' },
+      owner: oid(),
+      paymentVerification: {
+        _id: oid(),
+        authoritativeUnitPrice: 2.33,
+        odometerBeforeKm: 152340,
+        distanceToEmptyBeforeKm: 80,
+        ocrRawBefore: 'ODO 152340',
+        odometerAfterKm: 152342,
+        carDashboardImageBefore: 'a.jpg',
+        pumper_image: 'b.jpg',
+      },
+      fuelType: FuelTypes.GASOLINE_95,
+      status: 'completed',
+      paymentAttempt: 1,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    it('findDetailById returns the populated transaction', async () => {
+      const d = detail();
+      repository.findDetailById.mockResolvedValue(d);
+      await expect(service.findDetailById('tx-1')).resolves.toBe(d);
+    });
+
+    it('404 when it does not exist', async () => {
+      repository.findDetailById.mockResolvedValue(null);
+      await expect(service.findDetailById('x')).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('the DTO has the car, driver, station, unit price, readings and evidence flags', () => {
+      const dto = CiroFuelTransactionMapper.toDetailResponseDto(
+        detail() as never,
+      );
+      expect(dto.car.brand).toBe('Toyota');
+      expect(dto.driver.name).toBe('Sara');
+      expect(dto.station).toMatchObject({
+        name: 'Ciro Station',
+        address: 'Olaya',
+      });
+      expect(dto.unitPrice).toBe(2.33);
+      expect(dto.readings.before).toEqual({
+        odometerKm: 152340,
+        distanceToEmptyKm: 80,
+      });
+      expect(dto.evidence).toEqual({
+        dashboardBefore: true,
+        pump: true,
+        dashboardAfter: false,
+      });
+      // The raw OCR text is never returned.
+      expect(JSON.stringify(dto)).not.toContain('ODO 152340');
+    });
+
+    it('a transaction with ids only still maps', () => {
+      const d = { ...detail(), paymentVerification: oid() };
+      const dto = CiroFuelTransactionMapper.toDetailResponseDto({
+        ...d,
+        station: oid(),
+        car: oid(),
+        driver: oid(),
+      } as never);
+      expect(dto.evidence).toEqual({
+        dashboardBefore: false,
+        pump: false,
+        dashboardAfter: false,
+      });
+      expect(dto.readings).toEqual({});
+    });
   });
 });

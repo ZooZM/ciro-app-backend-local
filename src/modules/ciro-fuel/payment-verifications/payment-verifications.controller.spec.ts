@@ -17,6 +17,7 @@ describe('paymentVerificationsController', () => {
   let service: {
     start: jest.Mock;
     get: jest.Mock;
+    getForDriverOrOwner: jest.Mock;
     uploadDashboardBefore: jest.Mock;
     uploadPumpReading: jest.Mock;
     uploadDashboardAfter: jest.Mock;
@@ -37,6 +38,7 @@ describe('paymentVerificationsController', () => {
     service = {
       start: jest.fn(),
       get: jest.fn(),
+      getForDriverOrOwner: jest.fn(),
       uploadDashboardBefore: jest.fn(),
       uploadPumpReading: jest.fn(),
       uploadDashboardAfter: jest.fn(),
@@ -73,12 +75,12 @@ describe('paymentVerificationsController', () => {
 
   it('maps a verification fetched for the authenticated driver', async () => {
     const request = { user: { userId: '507f1f77bcf86cd799439013' } };
-    service.get.mockResolvedValue(verification);
+    service.getForDriverOrOwner.mockResolvedValue(verification);
 
     await expect(
       controller.get(request, verification._id.toString()),
     ).resolves.toEqual(PaymentVerificationMapper.toResponseDto(verification));
-    expect(service.get).toHaveBeenCalledWith(
+    expect(service.getForDriverOrOwner).toHaveBeenCalledWith(
       verification._id.toString(),
       request.user.userId,
     );
