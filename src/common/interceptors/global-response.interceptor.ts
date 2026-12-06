@@ -5,6 +5,7 @@ import {
   CallHandler,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
+import { StreamableFile } from '@nestjs/common';
 import { map } from 'rxjs/operators';
 
 export interface StandardResponse<T> {
@@ -24,6 +25,10 @@ export class GlobalResponseInterceptor<T> implements NestInterceptor<
   ): Observable<StandardResponse<T>> {
     return next.handle().pipe(
       map((data) => {
+        // File streams and raw buffers are not JSON payloads (B-04).
+        if (data instanceof StreamableFile || Buffer.isBuffer(data)) {
+          return data as unknown as StandardResponse<T>;
+        }
         // If the service/controller returns an object with a message, use it; else default.
         const returnedMessage =
           typeof data === 'object' && data !== null && 'message' in data

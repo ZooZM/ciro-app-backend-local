@@ -7,6 +7,7 @@ import { Station } from '../../stations/schemas/station.schema';
 import { User } from '../../../users/schemas/user.schema';
 import type { UUID } from 'crypto';
 import { TransactionStatus } from '../enum/transaction-status.enum';
+import { PaymentFailureReason } from '../enum/payment-failure-reason.enum';
 
 export type CiroFuelTransactionDocument = HydratedDocument<CiroFuelTransaction>;
 
@@ -66,6 +67,9 @@ export class CiroFuelTransaction {
     default: TransactionStatus.PENDING,
   })
   status: TransactionStatus;
+
+  @Prop({ type: String, enum: PaymentFailureReason })
+  failureReason?: PaymentFailureReason;
 
   @Prop({ type: Date })
   paymentProcessingStartedAt?: Date;

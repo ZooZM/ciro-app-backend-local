@@ -17,6 +17,7 @@ export class CiroFuelTransactionMapper {
       paymentVerificationId: toIdString(entity.paymentVerification),
       fuelType: entity.fuelType,
       status: entity.status,
+      failureReason: entity.failureReason,
       paymentProcessingStartedAt: entity.paymentProcessingStartedAt,
       paymentAttempt: entity.paymentAttempt,
       transferSucceededAt: entity.transferSucceededAt,

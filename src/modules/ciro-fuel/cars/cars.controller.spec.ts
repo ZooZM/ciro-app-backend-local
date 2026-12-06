@@ -13,6 +13,7 @@ import { VehicleCategory } from './enum/vehicle-category.enum';
 import { Car } from './schemas/car.schema';
 import { FuelTypes } from '../fuel-prices/enum/fuel-types-enum';
 import { CarMapper } from './mapper/car.mapper';
+import { AdminKeyGuard } from '../../../common/guards/admin-key.guard';
 
 describe('CarsController', () => {
   let controller: CarsController;
@@ -71,7 +72,10 @@ describe('CarsController', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [CarsController],
       providers: [{ provide: CarsService, useValue: carsService }],
-    }).compile();
+    })
+      .overrideGuard(AdminKeyGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
 
     controller = module.get<CarsController>(CarsController);
   });

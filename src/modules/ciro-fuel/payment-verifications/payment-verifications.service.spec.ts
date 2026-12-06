@@ -37,7 +37,10 @@ describe('PaymentVerificationsService', () => {
   };
   let stationsService: { findNearbyStation: jest.Mock; findById: jest.Mock };
   let fuelPricesService: { getCurrent: jest.Mock };
-  let ciroFuelTransactionsService: { create: jest.Mock };
+  let ciroFuelTransactionsService: {
+    create: jest.Mock;
+    findByPaymentVerification: jest.Mock;
+  };
   let lastUpdate: Partial<PaymentVerification> | undefined;
 
   const driverId = '507f1f77bcf86cd799439011';
@@ -101,6 +104,7 @@ describe('PaymentVerificationsService', () => {
           verification(PaymentVerificationStatus.DASHBOARD_AFTER_FUELING),
         ),
       findById: jest.fn(),
+      findActiveForDriver: jest.fn().mockResolvedValue(null),
       updateForDriverAtStatus: jest
         .fn()
         .mockImplementation(
@@ -136,6 +140,7 @@ describe('PaymentVerificationsService', () => {
     };
     ciroFuelTransactionsService = {
       create: jest.fn().mockResolvedValue({ _id: 'generic-transaction-id' }),
+      findByPaymentVerification: jest.fn().mockResolvedValue(null),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -216,7 +221,7 @@ describe('PaymentVerificationsService', () => {
 
   it('requires an image for each evidence upload', async () => {
     await expect(
-      service.uploadDashboardBefore(verificationId, driverId),
+      service.uploadDashboardBefore(verificationId, driverId, {}),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(repository.updateForDriverAtStatus).not.toHaveBeenCalled();
   });
@@ -343,5 +348,296 @@ describe('PaymentVerificationsService', () => {
       service.complete(verificationId, driverId),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(repository.updateForDriverAtStatus).not.toHaveBeenCalled();
+  });
+
+  describe('readings and raw OCR (B-01)', () => {
+    it('stores dashboard-before readings and the raw text', async () => {
+      await service.uploadDashboardBefore(
+        verificationId,
+        driverId,
+        { odometerKm: 152340, distanceToEmptyKm: 80, ocrRaw: 'ODO 152340' },
+        file,
+      );
+      expect(lastUpdate).toMatchObject({
+        odometerBeforeKm: 152340,
+        distanceToEmptyBeforeKm: 80,
+        ocrRawBefore: 'ODO 152340',
+        status: PaymentVerificationStatus.DASHBOARD_BEFORE_FUELING,
+      });
+    });
+
+    it.each([
+      ['ciro-fuel:car:04A2B3', '04a2b3', true],
+      ['CIRO-FUEL:CAR:04a2b3', '04A2B3', true],
+      ['04A2B3', '04A2B3', true],
+      ['ciro-fuel:car:FFFFFF', '04A2B3', false],
+    ])(
+      'compares the QR %s with the tag %s -> %s',
+      async (qr, nfcId, expected) => {
+        carsService.findById.mockResolvedValue({ ...car, nfcId });
+        repository.findByIdForDriver.mockResolvedValue(
+          verification(PaymentVerificationStatus.NFC_SCANNED),
+        );
+        await service.uploadDashboardBefore(
+          verificationId,
+          driverId,
+          { dashboardQrValue: qr },
+          file,
+        );
+        expect(lastUpdate?.dashboardQrValue).toBe(qr);
+        expect(lastUpdate?.dashboardQrMatchesCar).toBe(expected);
+        expect(lastUpdate?.status).toBe(
+          PaymentVerificationStatus.DASHBOARD_BEFORE_FUELING,
+        );
+      },
+    );
+
+    it('never rejects on a QR mismatch', async () => {
+      carsService.findById.mockResolvedValue({ ...car, nfcId: 'AAAA' });
+      repository.findByIdForDriver.mockResolvedValue(
+        verification(PaymentVerificationStatus.NFC_SCANNED),
+      );
+      await expect(
+        service.uploadDashboardBefore(
+          verificationId,
+          driverId,
+          { dashboardQrValue: 'ciro-fuel:car:BBBB' },
+          file,
+        ),
+      ).resolves.toBeDefined();
+    });
+
+    it('stores the pump raw text and the dashboard-after readings', async () => {
+      await service.uploadPumpReading(
+        verificationId,
+        driverId,
+        { ...pumpDto, ocrRaw: 'SALE 89.82' },
+        file,
+      );
+      expect(lastUpdate?.ocrRawPump).toBe('SALE 89.82');
+
+      repository.findByIdForDriver.mockResolvedValue(
+        verification(PaymentVerificationStatus.PUMP_READING_CAPTURED),
+      );
+      await service.uploadDashboardAfter(
+        verificationId,
+        driverId,
+        {
+          currentTankLevelLiters: 45,
+          odometerKm: 152342,
+          distanceToEmptyKm: 610,
+          ocrRaw: 'ODO 152342',
+        },
+        file,
+      );
+      expect(lastUpdate).toMatchObject({
+        odometerAfterKm: 152342,
+        distanceToEmptyAfterKm: 610,
+        ocrRawAfter: 'ODO 152342',
+      });
+    });
+
+    it('the response carries readings and never ocrRaw', async () => {
+      const doc = verification(
+        PaymentVerificationStatus.DASHBOARD_BEFORE_FUELING,
+        {
+          odometerBeforeKm: 152340,
+          distanceToEmptyBeforeKm: 80,
+          dashboardQrValue: 'ciro-fuel:car:04A2',
+          dashboardQrMatchesCar: true,
+          ocrRawBefore: 'SECRET RAW',
+          odometerAfterKm: 152342,
+        },
+      );
+      const dto = await service.toResponse(doc);
+      expect(dto.readings).toEqual({
+        before: {
+          odometerKm: 152340,
+          distanceToEmptyKm: 80,
+          dashboardQrValue: 'ciro-fuel:car:04A2',
+          dashboardQrMatchesCar: true,
+        },
+        after: { odometerKm: 152342 },
+      });
+      expect(JSON.stringify(dto)).not.toContain('SECRET RAW');
+    });
+  });
+
+  describe('session to transaction link (B-02)', () => {
+    it('adds fuelTransaction once the session is accepted', async () => {
+      ciroFuelTransactionsService.findByPaymentVerification.mockResolvedValue({
+        _id: 'tx-1',
+        status: 'failed',
+        failureReason: 'insufficient_balance',
+        amountPaid: 89.82,
+      });
+      const dto = await service.toResponse(
+        verification(PaymentVerificationStatus.ACCEPTED),
+      );
+      expect(dto.fuelTransaction).toEqual({
+        id: 'tx-1',
+        status: 'failed',
+        failureReason: 'insufficient_balance',
+        amountPaid: 89.82,
+      });
+    });
+
+    it('is absent before completion and does not query', async () => {
+      const dto = await service.toResponse(
+        verification(PaymentVerificationStatus.PUMP_READING_CAPTURED),
+      );
+      expect(dto.fuelTransaction).toBeUndefined();
+      expect(
+        ciroFuelTransactionsService.findByPaymentVerification,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('failureReason is null when the transaction has none', async () => {
+      ciroFuelTransactionsService.findByPaymentVerification.mockResolvedValue({
+        _id: 'tx-2',
+        status: 'pending',
+        amountPaid: 1,
+      });
+      const dto = await service.toResponse(
+        verification(PaymentVerificationStatus.ACCEPTED),
+      );
+      expect(dto.fuelTransaction?.failureReason).toBeNull();
+    });
+  });
+
+  describe('my open session (B-13)', () => {
+    it('asks the repository with the TTL cutoff', async () => {
+      const open = verification(
+        PaymentVerificationStatus.PUMP_READING_CAPTURED,
+      );
+      repository.findActiveForDriver.mockResolvedValue(open);
+      await expect(service.findActiveForDriver(driverId)).resolves.toBe(open);
+      const [, cutoff] = repository.findActiveForDriver.mock.calls[0] as [
+        string,
+        Date,
+      ];
+      expect(cutoff.getTime()).toBeLessThan(Date.now());
+    });
+
+    it('returns null when nothing is open', async () => {
+      await expect(service.findActiveForDriver(driverId)).resolves.toBeNull();
+    });
+  });
+
+  describe('stable error codes (B-09)', () => {
+    const codeOf = async (p: Promise<unknown>) => {
+      try {
+        await p;
+      } catch (e) {
+        return (e as { getResponse: () => { error?: string } }).getResponse()
+          .error;
+      }
+      return undefined;
+    };
+
+    it('start: not the car driver', async () => {
+      carsService.findActiveByNfcId.mockResolvedValue({
+        ...car,
+        owner: new Types.ObjectId('507f1f77bcf86cd799439015'),
+      });
+      expect(await codeOf(service.start(driverId, startDto))).toBe(
+        'FUEL_NOT_CAR_DRIVER',
+      );
+    });
+
+    it('start: car incomplete', async () => {
+      carsService.findActiveByNfcId.mockResolvedValue({
+        ...car,
+        fuelType: undefined,
+      });
+      expect(await codeOf(service.start(driverId, startDto))).toBe(
+        'FUEL_CAR_INCOMPLETE',
+      );
+      carsService.findActiveByNfcId.mockResolvedValue({
+        ...car,
+        tankCapacity: 0,
+      });
+      expect(await codeOf(service.start(driverId, startDto))).toBe(
+        'FUEL_CAR_INCOMPLETE',
+      );
+    });
+
+    it('start: car already has an open session', async () => {
+      repository.create.mockRejectedValue({ code: 11000 });
+      expect(await codeOf(service.start(driverId, startDto))).toBe(
+        'FUEL_CAR_SESSION_ACTIVE',
+      );
+    });
+
+    it('steps: not found, expired, out of order, complete', async () => {
+      repository.findByIdForDriver.mockResolvedValue(null);
+      expect(await codeOf(service.get(verificationId, driverId))).toBe(
+        'FUEL_NOT_FOUND',
+      );
+      repository.findByIdForDriver.mockResolvedValue(
+        verification(PaymentVerificationStatus.EXPIRED),
+      );
+      expect(
+        await codeOf(
+          service.assertStage(
+            verificationId,
+            driverId,
+            PaymentVerificationStatus.NFC_SCANNED,
+          ),
+        ),
+      ).toBe('FUEL_SESSION_EXPIRED');
+      repository.findByIdForDriver.mockResolvedValue(
+        verification(PaymentVerificationStatus.PUMP_READING_CAPTURED),
+      );
+      expect(
+        await codeOf(
+          service.assertStage(
+            verificationId,
+            driverId,
+            PaymentVerificationStatus.NFC_SCANNED,
+          ),
+        ),
+      ).toBe('FUEL_STEP_OUT_OF_ORDER');
+      repository.findByIdForDriver.mockResolvedValue(
+        verification(PaymentVerificationStatus.REJECTED),
+      );
+      expect(
+        await codeOf(
+          service.assertStage(
+            verificationId,
+            driverId,
+            PaymentVerificationStatus.NFC_SCANNED,
+          ),
+        ),
+      ).toBe('FUEL_SESSION_COMPLETE');
+    });
+
+    it('missing image and tank level too high', async () => {
+      expect(
+        await codeOf(
+          service.uploadDashboardBefore(verificationId, driverId, {}),
+        ),
+      ).toBe('FUEL_IMAGE_INVALID');
+      repository.findByIdForDriver.mockResolvedValue(
+        verification(PaymentVerificationStatus.PUMP_READING_CAPTURED),
+      );
+      expect(
+        await codeOf(
+          service.uploadDashboardAfter(
+            verificationId,
+            driverId,
+            { currentTankLevelLiters: 61 },
+            file,
+          ),
+        ),
+      ).toBe('FUEL_TANK_LEVEL_TOO_HIGH');
+    });
+
+    it('complete: prices unavailable', async () => {
+      fuelPricesService.getCurrent.mockResolvedValue(null);
+      expect(await codeOf(service.complete(verificationId, driverId))).toBe(
+        'FUEL_PRICES_UNAVAILABLE',
+      );
+    });
   });
 });

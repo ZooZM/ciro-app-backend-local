@@ -23,6 +23,7 @@ import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { CreatePaymentVerificationDto } from './dto/create-payment-verification.dto';
 import { CreatePumpReadingDto } from './dto/create-pump-reading.dto';
 import { CreateDashboardAfterDto } from './dto/create-dashboard-after.dto';
+import { CreateDashboardBeforeDto } from './dto/create-dashboard-before.dto';
 import { PaymentVerificationStatus } from './enum/payment-verification-status.enum';
 import {
   PaymentVerificationStageGuard,
@@ -34,7 +35,7 @@ import {
   PAYMENT_VERIFICATION_UPLOAD_DIR,
 } from './consts/payment-verification.constants';
 import { PaymentVerificationsService } from './payment-verifications.service';
-import { PaymentVerificationMapper } from './mapper/payment-verification.mapper';
+import { FuelErrorCode, fuelException } from '../fuel-error-codes';
 
 const PAYMENT_VERIFICATION_IMAGE_INTERCEPTOR = FileInterceptor('file', {
   storage: diskStorage({
@@ -53,7 +54,11 @@ const PAYMENT_VERIFICATION_IMAGE_INTERCEPTOR = FileInterceptor('file', {
       cb(null, true);
     } else {
       cb(
-        new BadRequestException(`Unsupported image type: ${file.mimetype}`),
+        fuelException(
+          BadRequestException,
+          FuelErrorCode.IMAGE_INVALID,
+          `Unsupported image type: ${file.mimetype}`,
+        ),
         false,
       );
     }
@@ -78,7 +83,19 @@ export class paymentVerificationsController {
   ) {
     return this.paymentVerificationsService
       .start(req.user.userId, dto)
-      .then(PaymentVerificationMapper.toResponseDto);
+      .then((v) => this.paymentVerificationsService.toResponse(v));
+  }
+
+  // Declared before ':id' so "active" is not read as an id (B-13).
+  @Get('active')
+  async getActive(@Request() req: AuthenticatedRequest) {
+    const verification =
+      await this.paymentVerificationsService.findActiveForDriver(
+        req.user.userId,
+      );
+    return verification
+      ? this.paymentVerificationsService.toResponse(verification)
+      : null;
   }
 
   @Get(':id')
@@ -87,7 +104,7 @@ export class paymentVerificationsController {
       id,
       req.user.userId,
     );
-    return PaymentVerificationMapper.toResponseDto(verification);
+    return this.paymentVerificationsService.toResponse(verification);
   }
 
   @Get(':id/images/:type')
@@ -126,11 +143,12 @@ export class paymentVerificationsController {
   async uploadDashboardBefore(
     @Request() req: AuthenticatedRequest,
     @Param('id') id: string,
+    @Body() dto: CreateDashboardBeforeDto,
     @UploadedFile() file?: Express.Multer.File,
   ) {
     return this.paymentVerificationsService
-      .uploadDashboardBefore(id, req.user.userId, file)
-      .then(PaymentVerificationMapper.toResponseDto);
+      .uploadDashboardBefore(id, req.user.userId, dto, file)
+      .then((v) => this.paymentVerificationsService.toResponse(v));
   }
 
   @Post(':id/pump-reading')
@@ -149,7 +167,7 @@ export class paymentVerificationsController {
   ) {
     return this.paymentVerificationsService
       .uploadPumpReading(id, req.user.userId, dto, file)
-      .then(PaymentVerificationMapper.toResponseDto);
+      .then((v) => this.paymentVerificationsService.toResponse(v));
   }
 
   @Post(':id/dashboard-after')
@@ -168,7 +186,7 @@ export class paymentVerificationsController {
   ) {
     return this.paymentVerificationsService
       .uploadDashboardAfter(id, req.user.userId, dto, file)
-      .then(PaymentVerificationMapper.toResponseDto);
+      .then((v) => this.paymentVerificationsService.toResponse(v));
   }
 
   @Post(':id/complete')
@@ -179,6 +197,6 @@ export class paymentVerificationsController {
   ) {
     return this.paymentVerificationsService
       .complete(id, req.user.userId)
-      .then(PaymentVerificationMapper.toResponseDto);
+      .then((v) => this.paymentVerificationsService.toResponse(v));
   }
 }

@@ -1,3 +1,4 @@
+import { PaymentFailureReason } from './enum/payment-failure-reason.enum';
 import { Types } from 'mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { CiroFuelTransactionsRepository } from './ciro-fuel-transactions.repository';
@@ -102,7 +103,10 @@ describe('CiroFuelPaymentsService', () => {
       service.processPendingTransaction(transactionId),
     ).resolves.toBeUndefined();
 
-    expect(repository.markPaymentFailed).toHaveBeenCalledWith(transactionId);
+    expect(repository.markPaymentFailed).toHaveBeenCalledWith(
+      transactionId,
+      PaymentFailureReason.INSUFFICIENT_BALANCE,
+    );
     expect(transferProvider.transfer).not.toHaveBeenCalled();
   });
 

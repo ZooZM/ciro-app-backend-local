@@ -6,7 +6,9 @@ import {
   Param,
   Delete,
   Put,
+  UseGuards,
 } from '@nestjs/common';
+import { AdminKeyGuard } from '../../../common/guards/admin-key.guard';
 import { CarsService } from './cars.service';
 import { CreateCarDto } from './dto/create-car.dto';
 import { UpdateCarDto } from './dto/update-car.dto';
@@ -23,10 +25,12 @@ export class CarsController {
     return CarMapper.toResponseDto(car);
   }
 
-  // qrCode is nfcId in database
-  @Get(':qrCode')
-  async findCarByQrCode(@Param('qrCode') qrCode: string) {
-    const car = await this.carsService.findActiveByNfcId(qrCode);
+  // Admin lookup by tag id. Moved off `:qrCode` so `GET /cars/:id` is
+  // reachable (B-04).
+  @UseGuards(AdminKeyGuard)
+  @Get('by-tag/:nfcId')
+  async findCarByTag(@Param('nfcId') nfcId: string) {
+    const car = await this.carsService.findActiveByNfcId(nfcId);
     return CarMapper.toCarSummaryResponseDto(car);
   }
 

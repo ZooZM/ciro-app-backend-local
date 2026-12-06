@@ -8,6 +8,7 @@ import {
   CiroFuelTransactionDocument,
 } from './schemas/ciro-fuel-transaction.schema';
 import { TransactionStatus } from './enum/transaction-status.enum';
+import { PaymentFailureReason } from './enum/payment-failure-reason.enum';
 
 @Injectable()
 export class CiroFuelTransactionsRepository {
@@ -58,6 +59,16 @@ export class CiroFuelTransactionsRepository {
 
   findById(id: string): Promise<CiroFuelTransactionDocument | null> {
     return this.ciroFuelTransactionsModel.findById(id).exec();
+  }
+
+  findByPaymentVerification(
+    paymentVerificationId: string,
+  ): Promise<CiroFuelTransactionDocument | null> {
+    return this.ciroFuelTransactionsModel
+      .findOne({
+        paymentVerification: new Types.ObjectId(paymentVerificationId),
+      })
+      .exec();
   }
 
   findAllByOwnerId(ownerId: string): Promise<CiroFuelTransactionDocument[]> {
@@ -135,12 +146,15 @@ export class CiroFuelTransactionsRepository {
       .exec();
   }
 
-  markPaymentFailed(id: string): Promise<CiroFuelTransactionDocument | null> {
+  markPaymentFailed(
+    id: string,
+    failureReason: PaymentFailureReason = PaymentFailureReason.TRANSFER_ERROR,
+  ): Promise<CiroFuelTransactionDocument | null> {
     return this.ciroFuelTransactionsModel
       .findOneAndUpdate(
         { _id: id, status: TransactionStatus.PROCESSING },
         {
-          $set: { status: TransactionStatus.FAILED },
+          $set: { status: TransactionStatus.FAILED, failureReason },
           $unset: { paymentProcessingStartedAt: 1 },
         },
         { returnDocument: 'after', runValidators: true },

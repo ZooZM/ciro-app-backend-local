@@ -17,6 +17,7 @@ describe('CarsService', () => {
     create: jest.Mock;
     findAllByOwnerId: jest.Mock;
     findById: jest.Mock;
+    findActiveByNfcId: jest.Mock;
     update: jest.Mock;
     remove: jest.Mock;
     adminUpdate: jest.Mock;
@@ -194,6 +195,24 @@ describe('CarsService', () => {
       await expect(service.adminUpdate(id, adminUpdateCarDto)).rejects.toThrow(
         new NotFoundException('Car not found'),
       );
+    });
+  });
+
+  describe('findActiveByNfcId (B-09, B-10)', () => {
+    it('trims and upper-cases the tag id before the lookup', async () => {
+      carsRepository.findActiveByNfcId = jest.fn().mockResolvedValue(car);
+      await service.findActiveByNfcId('  04a2b3c4  ');
+      expect(carsRepository.findActiveByNfcId).toHaveBeenCalledWith('04A2B3C4');
+    });
+
+    it('a missing car is 404 FUEL_CAR_NOT_FOUND', async () => {
+      carsRepository.findActiveByNfcId = jest.fn().mockResolvedValue(null);
+      const err = await service.findActiveByNfcId('X').catch((e) => e);
+      expect(err).toBeInstanceOf(NotFoundException);
+      expect((err as NotFoundException).getResponse()).toMatchObject({
+        error: 'FUEL_CAR_NOT_FOUND',
+        message: 'Car not found',
+      });
     });
   });
 });

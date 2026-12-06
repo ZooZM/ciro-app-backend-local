@@ -32,6 +32,12 @@ import { StationsService } from '../stations/stations.service';
 import { CiroFuelTransactionsService } from '../ciro-fuel-transactions/ciro-fuel-transactions.service';
 import { CreateCiroFuelTransactionDto } from '../ciro-fuel-transactions/dto/create-ciro-fuel-transaction.dto';
 import { CreateDashboardAfterDto } from './dto/create-dashboard-after.dto';
+import { CreateDashboardBeforeDto } from './dto/create-dashboard-before.dto';
+import { PaymentVerificationMapper } from './mapper/payment-verification.mapper';
+import type { PaymentVerificationResponseDto } from './interface/payment-verification-response.dto';
+import { FuelErrorCode, fuelException } from '../fuel-error-codes';
+
+const CAR_QR_PREFIX = 'ciro-fuel:car:';
 
 const IMAGE_FIELDS = {
   'dashboard-before': 'carDashboardImageBefore',
@@ -85,10 +91,19 @@ export class PaymentVerificationsService {
       this.stationsService.findNearbyStation(dto.lng, dto.lat),
     ]);
 
-    if (!car) throw new NotFoundException('Active car not found for NFC tag');
-    if (!station) throw new NotFoundException('Station not found');
-    if ((station as { isActive?: boolean }).isActive === false) {
-      throw new ConflictException('Station is not active');
+    if (!car) {
+      throw fuelException(
+        NotFoundException,
+        FuelErrorCode.CAR_NOT_FOUND,
+        'Car not found',
+      );
+    }
+    if (!station) {
+      throw fuelException(
+        NotFoundException,
+        FuelErrorCode.NO_STATION_NEARBY,
+        'No station exists near this location',
+      );
     }
 
     // Authorize first so unrelated drivers learn nothing about the car's setup.
@@ -97,15 +112,27 @@ export class PaymentVerificationsService {
       (driver) => referencedId(driver) === driverId,
     );
     if (!isOwner && !isAssignedDriver) {
-      throw new ForbiddenException('Driver is not assigned to this car');
+      throw fuelException(
+        ForbiddenException,
+        FuelErrorCode.NOT_CAR_DRIVER,
+        'Driver is not assigned to this car',
+      );
     }
 
     // Fail now, not after the driver has completed every step.
     if (!car.fuelType) {
-      throw new ConflictException('Car fuel type is not configured');
+      throw fuelException(
+        ConflictException,
+        FuelErrorCode.CAR_INCOMPLETE,
+        'Car fuel type is not configured',
+      );
     }
     if (!(car.tankCapacity > 0)) {
-      throw new ConflictException('Car tank capacity is not configured');
+      throw fuelException(
+        ConflictException,
+        FuelErrorCode.CAR_INCOMPLETE,
+        'Car tank capacity is not configured',
+      );
     }
 
     // Free the car's slot if a previous session was abandoned.
@@ -122,7 +149,9 @@ export class PaymentVerificationsService {
       );
     } catch (error) {
       if (isDuplicateKeyError(error)) {
-        throw new ConflictException(
+        throw fuelException(
+          ConflictException,
+          FuelErrorCode.CAR_SESSION_ACTIVE,
           'This car already has an active verification session',
         );
       }
@@ -138,9 +167,49 @@ export class PaymentVerificationsService {
     const verification =
       await this.paymentVerificationsRepository.findByIdForDriver(id, driverId);
     if (!verification) {
-      throw new NotFoundException('Payment verification not found');
+      throw fuelException(
+        NotFoundException,
+        FuelErrorCode.NOT_FOUND,
+        'Payment verification not found',
+      );
     }
     return verification;
+  }
+
+  /**
+   * The caller's open session (non-final, not idle past the TTL), or null (B-13).
+   */
+  findActiveForDriver(
+    driverId: string,
+  ): Promise<PaymentVerificationDocument | null> {
+    return this.paymentVerificationsRepository.findActiveForDriver(
+      driverId,
+      this.cutoff(),
+    );
+  }
+
+  /** Response DTO with the linked fuel transaction when there is one (B-02). */
+  async toResponse(
+    verification: PaymentVerificationDocument,
+  ): Promise<PaymentVerificationResponseDto> {
+    if (verification.status !== PaymentVerificationStatus.ACCEPTED) {
+      return PaymentVerificationMapper.toResponseDto(verification);
+    }
+    const transaction =
+      await this.ciroFuelTransactionsService.findByPaymentVerification(
+        verification._id.toString(),
+      );
+    return PaymentVerificationMapper.toResponseDto(
+      verification,
+      transaction
+        ? {
+            id: transaction._id,
+            status: transaction.status,
+            failureReason: transaction.failureReason ?? null,
+            amountPaid: transaction.amountPaid,
+          }
+        : undefined,
+    );
   }
 
   /**
@@ -158,16 +227,28 @@ export class PaymentVerificationsService {
       verification.status === PaymentVerificationStatus.ACCEPTED ||
       verification.status === PaymentVerificationStatus.REJECTED
     ) {
-      throw new ConflictException('Payment verification is already complete');
+      throw fuelException(
+        ConflictException,
+        FuelErrorCode.SESSION_COMPLETE,
+        'Payment verification is already complete',
+      );
     }
     if (
       verification.status === PaymentVerificationStatus.EXPIRED ||
       this.isExpired(verification)
     ) {
-      throw new GoneException('Payment verification session expired');
+      throw fuelException(
+        GoneException,
+        FuelErrorCode.SESSION_EXPIRED,
+        'Payment verification session expired',
+      );
     }
     if (verification.status !== expected) {
-      throw new ConflictException('Payment verification step is out of order');
+      throw fuelException(
+        ConflictException,
+        FuelErrorCode.STEP_OUT_OF_ORDER,
+        'Payment verification step is out of order',
+      );
     }
     return verification;
   }
@@ -175,14 +256,44 @@ export class PaymentVerificationsService {
   async uploadDashboardBefore(
     id: string,
     driverId: string,
+    dto: CreateDashboardBeforeDto,
     file?: Express.Multer.File,
   ): Promise<PaymentVerificationDocument> {
+    const readings: Partial<PaymentVerification> = {};
+    if (dto.odometerKm !== undefined)
+      readings.odometerBeforeKm = dto.odometerKm;
+    if (dto.distanceToEmptyKm !== undefined) {
+      readings.distanceToEmptyBeforeKm = dto.distanceToEmptyKm;
+    }
+    if (dto.ocrRaw !== undefined) readings.ocrRawBefore = dto.ocrRaw;
+    if (dto.dashboardQrValue) {
+      readings.dashboardQrValue = dto.dashboardQrValue;
+      const verification = await this.get(id, driverId);
+      const car = await this.carsService.findById(
+        referencedId(verification.car),
+      );
+      readings.dashboardQrMatchesCar = this.qrMatchesCar(
+        dto.dashboardQrValue,
+        car.nfcId,
+      );
+    }
     return this.withUploadedImage(file, (url) =>
       this.advance(id, driverId, PaymentVerificationStatus.NFC_SCANNED, {
+        ...readings,
         carDashboardImageBefore: url,
         status: PaymentVerificationStatus.DASHBOARD_BEFORE_FUELING,
       }),
     );
+  }
+
+  /** A mismatch is audited, never rejected on (B-01). */
+  private qrMatchesCar(qrValue: string, nfcId?: string): boolean {
+    if (!nfcId) return false;
+    const value = qrValue.trim();
+    const stripped = value.toLowerCase().startsWith(CAR_QR_PREFIX)
+      ? value.slice(CAR_QR_PREFIX.length)
+      : value;
+    return stripped.trim().toLowerCase() === nfcId.trim().toLowerCase();
   }
 
   async uploadPumpReading(
@@ -198,6 +309,7 @@ export class PaymentVerificationsService {
         PaymentVerificationStatus.DASHBOARD_BEFORE_FUELING,
         {
           pumper_image: url,
+          ...(dto.ocrRaw !== undefined ? { ocrRawPump: dto.ocrRaw } : {}),
           fuelType: dto.fuelType,
           liters: dto.liters,
           unitPrice: dto.unitPrice,
@@ -221,7 +333,9 @@ export class PaymentVerificationsService {
       throw new ConflictException('Car tank capacity is not configured');
     }
     if (dto.currentTankLevelLiters > car.tankCapacity) {
-      throw new BadRequestException(
+      throw fuelException(
+        BadRequestException,
+        FuelErrorCode.TANK_LEVEL_TOO_HIGH,
         `Current tank level cannot exceed the car tank capacity of ${car.tankCapacity} liters`,
       );
     }
@@ -234,6 +348,13 @@ export class PaymentVerificationsService {
         {
           carDashboardImageAfter: url,
           currentTankLevelLiters: dto.currentTankLevelLiters,
+          ...(dto.odometerKm !== undefined
+            ? { odometerAfterKm: dto.odometerKm }
+            : {}),
+          ...(dto.distanceToEmptyKm !== undefined
+            ? { distanceToEmptyAfterKm: dto.distanceToEmptyKm }
+            : {}),
+          ...(dto.ocrRaw !== undefined ? { ocrRawAfter: dto.ocrRaw } : {}),
           status: PaymentVerificationStatus.DASHBOARD_AFTER_FUELING,
         },
       ),
@@ -269,7 +390,11 @@ export class PaymentVerificationsService {
       verification.unitPrice === undefined ||
       verification.totalAmount === undefined
     ) {
-      throw new ConflictException('Required verification evidence is missing');
+      throw fuelException(
+        ConflictException,
+        FuelErrorCode.EVIDENCE_MISSING,
+        'Required verification evidence is missing',
+      );
     }
 
     const [car, station, prices] = await Promise.all([
@@ -280,7 +405,11 @@ export class PaymentVerificationsService {
     if (!car) throw new NotFoundException('Car not found');
     if (!station) throw new NotFoundException('Station not found');
     if (!prices) {
-      throw new ServiceUnavailableException('Fuel prices are unavailable');
+      throw fuelException(
+        ServiceUnavailableException,
+        FuelErrorCode.PRICES_UNAVAILABLE,
+        'Fuel prices are unavailable',
+      );
     }
     if (!(car.tankCapacity > 0)) {
       throw new ConflictException('Car tank capacity is not configured');
@@ -291,7 +420,9 @@ export class PaymentVerificationsService {
       !Number.isFinite(authoritativeUnitPrice) ||
       authoritativeUnitPrice <= 0
     ) {
-      throw new ServiceUnavailableException(
+      throw fuelException(
+        ServiceUnavailableException,
+        FuelErrorCode.PRICES_UNAVAILABLE,
         'Fuel price is not configured for this fuel type',
       );
     }
@@ -454,7 +585,11 @@ export class PaymentVerificationsService {
     expected: PaymentVerificationStatus,
   ): Promise<never> {
     await this.assertStage(id, driverId, expected);
-    throw new ConflictException('Payment verification changed; retry');
+    throw fuelException(
+      ConflictException,
+      FuelErrorCode.SESSION_CHANGED,
+      'Payment verification changed; retry',
+    );
   }
 
   /**
@@ -471,7 +606,9 @@ export class PaymentVerificationsService {
     try {
       const valid = await hasValidImageSignature(file.path, file.mimetype);
       if (!valid) {
-        throw new BadRequestException(
+        throw fuelException(
+          BadRequestException,
+          FuelErrorCode.IMAGE_INVALID,
           'File content does not match a supported image type',
         );
       }
@@ -502,7 +639,13 @@ export class PaymentVerificationsService {
   private requireImage(
     file?: Express.Multer.File,
   ): asserts file is Express.Multer.File {
-    if (!file) throw new BadRequestException('Image file is required');
+    if (!file) {
+      throw fuelException(
+        BadRequestException,
+        FuelErrorCode.IMAGE_INVALID,
+        'Image file is required',
+      );
+    }
   }
 
   private imageUrl(file: Express.Multer.File): string {

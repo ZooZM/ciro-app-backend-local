@@ -5,6 +5,7 @@ import { CarsRepository } from './cars.repository';
 import { UsersService } from '../../users/users.service';
 import { Car, CarLean } from './schemas/car.schema';
 import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
+import { FuelErrorCode, fuelException } from '../fuel-error-codes';
 
 @Injectable()
 export class CarsService {
@@ -33,11 +34,18 @@ export class CarsService {
     return this.carsRepository.findAllByOwnerId(id);
   }
 
+  /** Tag ids are compared trimmed and upper-case (B-10). */
   async findActiveByNfcId(id: string): Promise<CarLean> {
-    const car = await this.carsRepository.findActiveByNfcId(id);
+    const car = await this.carsRepository.findActiveByNfcId(
+      (id ?? '').trim().toUpperCase(),
+    );
 
     if (!car) {
-      throw new NotFoundException('Car not found');
+      throw fuelException(
+        NotFoundException,
+        FuelErrorCode.CAR_NOT_FOUND,
+        'Car not found',
+      );
     }
 
     return car;

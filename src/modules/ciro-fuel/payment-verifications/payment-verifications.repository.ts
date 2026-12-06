@@ -41,6 +41,21 @@ export class PaymentVerificationsRepository {
       .exec();
   }
 
+  /** The driver's newest open session that has not idled past the TTL. */
+  findActiveForDriver(
+    driverId: string,
+    notIdleSince: Date,
+  ): Promise<PaymentVerificationDocument | null> {
+    return this.paymentVerificationModel
+      .findOne({
+        driver: driverId,
+        status: { $in: ACTIVE_PAYMENT_VERIFICATION_STATUSES },
+        updatedAt: { $gte: notIdleSince },
+      })
+      .sort({ updatedAt: -1 })
+      .exec();
+  }
+
   findByIdForDriver(
     id: string,
     driverId: string,

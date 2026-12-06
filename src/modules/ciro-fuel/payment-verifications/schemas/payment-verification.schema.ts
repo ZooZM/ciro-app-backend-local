@@ -73,6 +73,34 @@ export class PaymentVerification {
   })
   rejectionReasons: PaymentVerificationRejectionReason[];
 
+  // B-01: readings the app extracted from the photos, kept for audit.
+  @Prop({ type: Number, min: 0 })
+  odometerBeforeKm?: number;
+
+  @Prop({ type: Number, min: 0 })
+  distanceToEmptyBeforeKm?: number;
+
+  @Prop({ type: String, trim: true })
+  dashboardQrValue?: string;
+
+  @Prop({ type: Boolean })
+  dashboardQrMatchesCar?: boolean;
+
+  @Prop({ type: String })
+  ocrRawBefore?: string;
+
+  @Prop({ type: Number, min: 0 })
+  odometerAfterKm?: number;
+
+  @Prop({ type: Number, min: 0 })
+  distanceToEmptyAfterKm?: number;
+
+  @Prop({ type: String })
+  ocrRawAfter?: string;
+
+  @Prop({ type: String })
+  ocrRawPump?: string;
+
   // Audit snapshots written at completion, so later car/station edits
   // don't change how a past decision looks.
 

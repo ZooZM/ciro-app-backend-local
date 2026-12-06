@@ -1,5 +1,6 @@
 import { FuelTypes } from '../../fuel-prices/enum/fuel-types-enum';
 import { TransactionStatus } from '../enum/transaction-status.enum';
+import { PaymentFailureReason } from '../enum/payment-failure-reason.enum';
 
 export interface CiroFuelTransactionResponseDto {
   id: string;
@@ -12,6 +13,7 @@ export interface CiroFuelTransactionResponseDto {
   paymentVerificationId: string;
   fuelType: FuelTypes;
   status: TransactionStatus;
+  failureReason?: PaymentFailureReason;
   paymentProcessingStartedAt?: Date;
   paymentAttempt: number;
   transferSucceededAt?: Date;

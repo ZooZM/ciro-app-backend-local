@@ -23,7 +23,8 @@ export class Car {
     trim: true,
     uppercase: true,
     unique: true,
-    set: (v: string) => v.replace(/\s+/g, ''),
+    // A partial update can reach the setter with undefined.
+    set: (v: string) => (typeof v === 'string' ? v.replace(/\s+/g, '') : v),
   })
   licensePlate: string;
 

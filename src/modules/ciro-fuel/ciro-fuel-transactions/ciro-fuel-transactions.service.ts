@@ -53,6 +53,14 @@ export class CiroFuelTransactionsService {
     return transaction;
   }
 
+  findByPaymentVerification(
+    paymentVerificationId: string,
+  ): Promise<CiroFuelTransactionDocument | null> {
+    return this.ciroFuelTransactionsRepository.findByPaymentVerification(
+      paymentVerificationId,
+    );
+  }
+
   findAllByOwnerId(ownerId: string): Promise<CiroFuelTransactionDocument[]> {
     return this.ciroFuelTransactionsRepository.findAllByOwnerId(ownerId);
   }
