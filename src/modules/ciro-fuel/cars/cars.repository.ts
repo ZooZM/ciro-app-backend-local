@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Car, CarDocument, CarLean } from './schemas/car.schema';
-import { Model, Types } from 'mongoose';
+import { ClientSession, Model, Types } from 'mongoose';
 import { CreateCarDto } from './dto/create-car.dto';
 import { UpdateCarDto } from './dto/update-car.dto';
 import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
@@ -11,7 +11,15 @@ import {
 } from '../payment-verifications/schemas/payment-verification.schema';
 import { ACTIVE_PAYMENT_VERIFICATION_STATUSES } from '../payment-verifications/consts/payment-verification.constants';
 import { toPlateKey } from './utils/plate-key';
+import { CursorQuery, Page, paginate } from '../common/pagination';
 
+/** `image` is the model's shared image, resolved by CarsService. */
+type WithImage<T> = T & { image?: string };
+
+/**
+ * Writes can throw a MongoDB duplicate-key error (unique `plateKey`,
+ * `nfcId`, `gpsId`); CarsService turns it into a 409.
+ */
 @Injectable()
 export class CarsRepository {
   constructor(
@@ -20,19 +28,37 @@ export class CarsRepository {
     private readonly verificationsModel: Model<PaymentVerificationDocument>,
   ) {}
 
-  async create(createCarDto: CreateCarDto): Promise<Car> {
+  async create(
+    createCarDto: CreateCarDto & { image: string },
+    session?: ClientSession,
+  ): Promise<Car> {
     const owner = new Types.ObjectId(createCarDto.owner);
 
-    return await this.carsModel.create({
-      ...createCarDto,
-      owner,
-      plateKey: toPlateKey(createCarDto.licensePlate),
-    });
+    const [car] = await this.carsModel.create(
+      [
+        {
+          ...createCarDto,
+          owner,
+          plateKey: toPlateKey(createCarDto.licensePlate),
+        },
+      ],
+      { session },
+    );
+    return car;
   }
 
-  async update(id: string, updateCarDto: UpdateCarDto): Promise<Car | null> {
+  /** Matches on owner too, so a concurrent transfer cannot be overwritten. */
+  async updateOwned(
+    id: string,
+    ownerId: string,
+    updateCarDto: WithImage<UpdateCarDto>,
+  ): Promise<Car | null> {
     return this.carsModel.findOneAndUpdate(
-      { _id: id, deletedAt: null },
+      {
+        _id: new Types.ObjectId(id),
+        owner: new Types.ObjectId(ownerId),
+        deletedAt: null,
+      },
       this.withPlateKey(updateCarDto),
       { runValidators: true, returnDocument: 'after' },
     );
@@ -49,6 +75,30 @@ export class CarsRepository {
       .exec();
   }
 
+  /** Index: `{ owner: 1, createdAt: -1, _id: -1 }`. */
+  findPageByOwnerId(
+    ownerId: string,
+    query: CursorQuery,
+  ): Promise<Page<CarLean>> {
+    return paginate<CarDocument, CarLean>(
+      this.carsModel,
+      { owner: new Types.ObjectId(ownerId), deletedAt: null },
+      query,
+    );
+  }
+
+  /** Index: `{ drivers: 1, createdAt: -1, _id: -1 }` (multikey). */
+  findPageByDriverId(
+    driverId: string,
+    query: CursorQuery,
+  ): Promise<Page<CarLean>> {
+    return paginate<CarDocument, CarLean>(
+      this.carsModel,
+      { drivers: new Types.ObjectId(driverId), deletedAt: null },
+      query,
+    );
+  }
+
   /** B-05: active cars the user drives, with the owner's name and photo. */
   async findDriving(userId: string): Promise<CarLean[]> {
     return this.carsModel
@@ -62,10 +112,18 @@ export class CarsRepository {
       .exec();
   }
 
-  /** B-07: takes [driverId] out of the car's drivers. */
-  async removeDriver(carId: string, driverId: string): Promise<Car | null> {
+  /** B-07: takes [driverId] out of the car's drivers. Matches on owner too. */
+  async removeDriver(
+    id: string,
+    ownerId: string,
+    driverId: string,
+  ): Promise<Car | null> {
     return this.carsModel.findOneAndUpdate(
-      { _id: carId, deletedAt: null },
+      {
+        _id: new Types.ObjectId(id),
+        owner: new Types.ObjectId(ownerId),
+        deletedAt: null,
+      },
       { $pull: { drivers: new Types.ObjectId(driverId) } },
       { returnDocument: 'after' },
     );
@@ -85,10 +143,6 @@ export class CarsRepository {
     });
   }
 
-  async findAllByOwnerId(id: string): Promise<CarLean[]> {
-    return this.carsModel.find({ owner: id, deletedAt: null }).lean().exec();
-  }
-
   async exists(id: string): Promise<{ _id: Types.ObjectId } | null> {
     return this.carsModel.exists({ _id: id });
   }
@@ -103,15 +157,20 @@ export class CarsRepository {
     return !!open;
   }
 
-  /** Soft delete: hidden from lists, plate released, history kept. */
-  async remove(id: string): Promise<Car | null> {
-    return this.carsModel.findOneAndUpdate(
-      { _id: id, deletedAt: null },
-      {
-        $set: { deletedAt: new Date(), isActive: false },
-        $unset: { plateKey: 1 },
-      },
-      { returnDocument: 'after' },
+  /** Soft delete: hidden from lists, plate released, history kept (B-18). */
+  async remove(id: string, session?: ClientSession): Promise<Car | null> {
+    return this.softDelete({ _id: new Types.ObjectId(id) }, session);
+  }
+
+  /** Soft delete that matches on owner too. */
+  async removeOwned(
+    id: string,
+    ownerId: string,
+    session?: ClientSession,
+  ): Promise<Car | null> {
+    return this.softDelete(
+      { _id: new Types.ObjectId(id), owner: new Types.ObjectId(ownerId) },
+      session,
     );
   }
 
@@ -151,12 +210,26 @@ export class CarsRepository {
 
   async adminUpdate(
     id: string,
-    adminUpdateCarDto: AdminUpdateCarDto,
+    adminUpdateCarDto: WithImage<AdminUpdateCarDto>,
   ): Promise<Car | null> {
     return this.carsModel.findOneAndUpdate(
-      { _id: id, deletedAt: null },
+      { _id: new Types.ObjectId(id), deletedAt: null },
       this.withPlateKey(adminUpdateCarDto),
       { runValidators: true, returnDocument: 'after' },
+    );
+  }
+
+  private softDelete(
+    filter: Record<string, unknown>,
+    session?: ClientSession,
+  ): Promise<Car | null> {
+    return this.carsModel.findOneAndUpdate(
+      { ...filter, deletedAt: null },
+      {
+        $set: { deletedAt: new Date(), isActive: false },
+        $unset: { plateKey: 1 },
+      },
+      { returnDocument: 'after', session },
     );
   }
 

@@ -1,10 +1,7 @@
 import { IsMongoId, IsNotEmpty } from 'class-validator';
 
+/** The inviting owner is the caller, taken from the token. */
 export class CreateDriverInvitationDto {
-  @IsMongoId()
-  @IsNotEmpty()
-  owner: string;
-
   @IsMongoId()
   @IsNotEmpty()
   driver: string;

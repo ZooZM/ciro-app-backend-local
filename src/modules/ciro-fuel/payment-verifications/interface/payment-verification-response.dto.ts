@@ -16,12 +16,23 @@ export interface FuelTransactionRefResponse {
   amountPaid: number;
 }
 
+export interface ManualReviewResponseDto {
+  requestedAt: Date;
+  reason?: string;
+  /** The owner must decide before this; absent until the driver submits. */
+  expiresAt?: Date;
+  decidedAt?: Date;
+  approvedLiters?: number;
+  note?: string;
+}
+
 export interface PaymentVerificationResponseDto {
   id: string;
   carId: string;
   driverId: string;
   stationId: string;
   status?: PaymentVerificationStatus;
+  /** Image fields hold the authenticated image route, or are absent. */
   carDashboardImageBefore?: string;
   carDashboardImageAfter?: string;
   pumper_image?: string;
@@ -38,6 +49,8 @@ export interface PaymentVerificationResponseDto {
   carOwnerIdSnapshot?: string;
   stationFuelTypesSnapshot?: FuelTypes[];
   completedAt?: Date;
+  /** Present once the driver requested manual verification. */
+  manualReview?: ManualReviewResponseDto;
   createdAt?: Date;
   updatedAt?: Date;
   readings: {

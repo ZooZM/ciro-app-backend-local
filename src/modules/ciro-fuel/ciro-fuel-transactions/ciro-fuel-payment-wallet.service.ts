@@ -1,20 +1,38 @@
 import { ConflictException, Injectable } from '@nestjs/common';
-import { Types } from 'mongoose';
-import { InsufficientBalanceError } from '../../wallet/ledger.errors';
+import { ClientSession, Types } from 'mongoose';
+import {
+  AccountFrozenError,
+  InsufficientBalanceError,
+  LedgerInvariantError,
+} from '../../wallet/ledger.errors';
 import { LedgerEntriesRepository } from '../../wallet/repositories/ledger-entries.repository';
 import {
   EntryType,
   LedgerEntryDocument,
 } from '../../wallet/schemas/ledger-entry.schema';
 import { WalletService } from '../../wallet/wallet.service';
+import { PaymentFailureReason } from './enum/payment-failure-reason.enum';
 
 export interface FuelPaymentHold {
   attempt: number;
 }
 
-export class InsufficientFuelWalletBalanceException extends ConflictException {
+/** The ledger refused the payment for good; retrying cannot succeed. */
+export class FuelPaymentRejectedException extends ConflictException {
+  constructor(
+    readonly reason: PaymentFailureReason,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export class InsufficientFuelWalletBalanceException extends FuelPaymentRejectedException {
   constructor() {
-    super('Insufficient wallet balance');
+    super(
+      PaymentFailureReason.INSUFFICIENT_BALANCE,
+      'Insufficient wallet balance',
+    );
   }
 }
 
@@ -26,6 +44,36 @@ function reversalKey(transactionId: string, attempt: number): string {
   return `ciro-fuel-payment:${transactionId}:reversal:${attempt}`;
 }
 
+/** Ledger domain errors that end the payment, mapped to a failure reason. */
+function toRejection(error: unknown): FuelPaymentRejectedException | null {
+  if (error instanceof InsufficientBalanceError) {
+    return new InsufficientFuelWalletBalanceException();
+  }
+  if (error instanceof AccountFrozenError) {
+    return new FuelPaymentRejectedException(
+      PaymentFailureReason.WALLET_FROZEN,
+      'Wallet is frozen',
+    );
+  }
+  if (error instanceof LedgerInvariantError) {
+    return new FuelPaymentRejectedException(
+      PaymentFailureReason.LEDGER_REJECTED,
+      `Ledger rejected the payment: ${error.message}`,
+    );
+  }
+  return null;
+}
+
+interface LatestHold {
+  attempt: number;
+  released: boolean;
+}
+
+/**
+ * The owner's side of a fuel payment on the shared ledger. A hold is a
+ * PURCHASE from the owner's wallet into the `card_settlement` account, keyed
+ * by transaction and attempt; releasing it posts the matching reversal.
+ */
 @Injectable()
 export class CiroFuelPaymentWalletService {
   constructor(
@@ -33,6 +81,11 @@ export class CiroFuelPaymentWalletService {
     private readonly entries: LedgerEntriesRepository,
   ) {}
 
+  /**
+   * Holds the amount for this attempt, or reuses an earlier attempt's hold
+   * that was never released. Throws `FuelPaymentRejectedException` when the
+   * ledger refuses for good (insufficient balance, frozen wallet, invariant).
+   */
   async reservePayment(
     ownerId: string,
     transactionId: string,
@@ -46,41 +99,20 @@ export class CiroFuelPaymentWalletService {
     try {
       return await this.wallet.runInTransaction(async (session) => {
         const owner = await this.wallet.getOrCreateUserWallet(ownerId, session);
+        const latest = await this.findLatestHold(
+          owner._id,
+          settlementAccountId,
+          transactionId,
+          amountHalalas,
+          attempt,
+          session,
+        );
 
-        for (let candidate = attempt; candidate > 0; candidate--) {
-          const purchase = await this.entries.findByIdempotencyKey(
-            purchaseKey(transactionId, candidate),
-            session,
+        if (latest && !latest.released) return { attempt: latest.attempt };
+        if (latest?.released && latest.attempt === attempt) {
+          throw new ConflictException(
+            'Payment attempt already released its wallet hold',
           );
-          if (!purchase) continue;
-          this.assertEntry(
-            purchase,
-            EntryType.PURCHASE,
-            owner._id,
-            settlementAccountId,
-            amountHalalas,
-          );
-
-          const reversal = await this.entries.findByIdempotencyKey(
-            reversalKey(transactionId, candidate),
-            session,
-          );
-          if (reversal) {
-            this.assertEntry(
-              reversal,
-              EntryType.PURCHASE_REVERSAL,
-              settlementAccountId,
-              owner._id,
-              amountHalalas,
-            );
-            if (candidate === attempt) {
-              throw new ConflictException(
-                'Payment attempt already released its wallet hold',
-              );
-            }
-            break;
-          }
-          return { attempt: candidate };
         }
 
         const result = await this.wallet.transfer(
@@ -104,13 +136,15 @@ export class CiroFuelPaymentWalletService {
         return { attempt };
       });
     } catch (error) {
-      if (error instanceof InsufficientBalanceError) {
-        throw new InsufficientFuelWalletBalanceException();
-      }
-      throw error;
+      throw toRejection(error) ?? error;
     }
   }
 
+  /**
+   * Only asserts: the PURCHASE already moved the funds into the settlement
+   * account, so settling checks the hold exists and was not released. Nothing
+   * is posted.
+   */
   async settlePayment(
     ownerId: string,
     transactionId: string,
@@ -148,6 +182,7 @@ export class CiroFuelPaymentWalletService {
     });
   }
 
+  /** Releases the hold of `attempt`. Idempotent. */
   async releasePayment(
     ownerId: string,
     transactionId: string,
@@ -160,56 +195,159 @@ export class CiroFuelPaymentWalletService {
 
     await this.wallet.runInTransaction(async (session) => {
       const owner = await this.wallet.getOrCreateUserWallet(ownerId, session);
-      const idempotencyKey = reversalKey(transactionId, attempt);
-      const existingReversal = await this.entries.findByIdempotencyKey(
-        idempotencyKey,
+      await this.postReversal(
+        owner._id,
+        settlementAccountId,
+        transactionId,
+        amountHalalas,
+        attempt,
         session,
       );
-      if (existingReversal) {
-        this.assertEntry(
-          existingReversal,
-          EntryType.PURCHASE_REVERSAL,
-          settlementAccountId,
-          owner._id,
-          amountHalalas,
-        );
-        return;
-      }
+    });
+  }
 
-      const purchase = await this.entries.findByIdempotencyKey(
-        purchaseKey(transactionId, attempt),
+  /**
+   * Releases whichever hold of attempts up to `attempt` is still active, if
+   * any. For a payment given up on (MAX_ATTEMPTS) without knowing which
+   * attempt last held funds. Returns whether a hold was released.
+   */
+  async releaseActiveHold(
+    ownerId: string,
+    transactionId: string,
+    amountHalalas: number,
+    attempt: number,
+  ): Promise<boolean> {
+    this.validatePayment(ownerId, transactionId, amountHalalas, attempt);
+    const settlementAccountId =
+      await this.wallet.getSystemAccount('card_settlement');
+
+    return this.wallet.runInTransaction(async (session) => {
+      const owner = await this.wallet.getOrCreateUserWallet(ownerId, session);
+      const latest = await this.findLatestHold(
+        owner._id,
+        settlementAccountId,
+        transactionId,
+        amountHalalas,
+        attempt,
         session,
       );
-      if (!purchase) {
-        throw new ConflictException('Active fuel payment hold not found');
-      }
+      if (!latest || latest.released) return false;
+
+      await this.postReversal(
+        owner._id,
+        settlementAccountId,
+        transactionId,
+        amountHalalas,
+        latest.attempt,
+        session,
+      );
+      return true;
+    });
+  }
+
+  /**
+   * The newest attempt, at or below `attempt`, that posted a PURCHASE, and
+   * whether it was reversed. Earlier attempts are always reversed before a
+   * new one holds, so only the newest can be active.
+   */
+  private async findLatestHold(
+    ownerAccountId: Types.ObjectId,
+    settlementAccountId: Types.ObjectId,
+    transactionId: string,
+    amountHalalas: number,
+    attempt: number,
+    session: ClientSession,
+  ): Promise<LatestHold | null> {
+    for (let candidate = attempt; candidate > 0; candidate--) {
+      const purchase = await this.entries.findByIdempotencyKey(
+        purchaseKey(transactionId, candidate),
+        session,
+      );
+      if (!purchase) continue;
       this.assertEntry(
         purchase,
         EntryType.PURCHASE,
-        owner._id,
+        ownerAccountId,
         settlementAccountId,
         amountHalalas,
       );
 
-      const result = await this.wallet.transfer(
-        {
-          type: EntryType.PURCHASE_REVERSAL,
-          fromAccountId: settlementAccountId,
-          toAccountId: owner._id,
-          amountHalalas,
-          idempotencyKey,
-          initiator: { kind: 'system' },
-        },
+      const reversal = await this.entries.findByIdempotencyKey(
+        reversalKey(transactionId, candidate),
         session,
       );
+      if (reversal) {
+        this.assertEntry(
+          reversal,
+          EntryType.PURCHASE_REVERSAL,
+          settlementAccountId,
+          ownerAccountId,
+          amountHalalas,
+        );
+      }
+      return { attempt: candidate, released: !!reversal };
+    }
+    return null;
+  }
+
+  /** Posts the reversal of `attempt`'s hold; a no-op if already posted. */
+  private async postReversal(
+    ownerAccountId: Types.ObjectId,
+    settlementAccountId: Types.ObjectId,
+    transactionId: string,
+    amountHalalas: number,
+    attempt: number,
+    session: ClientSession,
+  ): Promise<void> {
+    const idempotencyKey = reversalKey(transactionId, attempt);
+    const existingReversal = await this.entries.findByIdempotencyKey(
+      idempotencyKey,
+      session,
+    );
+    if (existingReversal) {
       this.assertEntry(
-        result.entry,
+        existingReversal,
         EntryType.PURCHASE_REVERSAL,
         settlementAccountId,
-        owner._id,
+        ownerAccountId,
         amountHalalas,
       );
-    });
+      return;
+    }
+
+    const purchase = await this.entries.findByIdempotencyKey(
+      purchaseKey(transactionId, attempt),
+      session,
+    );
+    if (!purchase) {
+      throw new ConflictException('Active fuel payment hold not found');
+    }
+    this.assertEntry(
+      purchase,
+      EntryType.PURCHASE,
+      ownerAccountId,
+      settlementAccountId,
+      amountHalalas,
+    );
+
+    const result = await this.wallet.transfer(
+      {
+        type: EntryType.PURCHASE_REVERSAL,
+        fromAccountId: settlementAccountId,
+        toAccountId: ownerAccountId,
+        amountHalalas,
+        idempotencyKey,
+        initiator: { kind: 'system' },
+      },
+      session,
+    );
+    this.assertEntry(
+      result.entry,
+      EntryType.PURCHASE_REVERSAL,
+      settlementAccountId,
+      ownerAccountId,
+      amountHalalas,
+    );
   }
 
   private validatePayment(

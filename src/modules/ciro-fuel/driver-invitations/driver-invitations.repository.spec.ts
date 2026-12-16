@@ -1,34 +1,33 @@
-import { NotFoundException } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { Car } from '../cars/schemas/car.schema';
+import { OwnerDrivers } from '../owner-drivers/schemas/owner-drivers.schema';
 import { DriverInvitationsRepository } from './driver-invitations.repository';
 import { DriverInvitationStatus } from './enum/driver-invitation-status.enum';
 import { DriverInvitation } from './schemas/driver-invitation.schema';
+import { DriverInvitationBatch } from './schemas/driver-invitation-batch.schema';
 
 describe('DriverInvitationsRepository', () => {
   let repository: DriverInvitationsRepository;
-  let driverInvitationsModel: {
-    findById: jest.Mock;
-    findByIdAndUpdate: jest.Mock;
-  };
-  let carsModel: { findByIdAndUpdate: jest.Mock };
+  let driverInvitationsModel: { updateOne: jest.Mock; updateMany: jest.Mock };
+  let carsModel: { updateOne: jest.Mock };
+  let ownerDriversModel: { updateOne: jest.Mock };
+  const session = {} as never;
 
   const id = '507f1f77bcf86cd799439011';
-  const invitation = {
-    car: new Types.ObjectId('507f1f77bcf86cd799439012'),
-    driver: new Types.ObjectId('507f1f77bcf86cd799439013'),
-  };
+  const carId = new Types.ObjectId('507f1f77bcf86cd799439012');
+  const ownerId = new Types.ObjectId('507f1f77bcf86cd799439014');
+  const driverId = new Types.ObjectId('507f1f77bcf86cd799439013');
+  const batchId = new Types.ObjectId('507f1f77bcf86cd799439051');
 
   beforeEach(async () => {
     driverInvitationsModel = {
-      findById: jest.fn().mockResolvedValue(invitation),
-      findByIdAndUpdate: jest.fn().mockResolvedValue(invitation),
+      updateOne: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({}),
     };
-    carsModel = {
-      findByIdAndUpdate: jest.fn().mockResolvedValue({}),
-    };
+    carsModel = { updateOne: jest.fn().mockResolvedValue({ matchedCount: 1 }) };
+    ownerDriversModel = { updateOne: jest.fn().mockResolvedValue({}) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -37,45 +36,66 @@ describe('DriverInvitationsRepository', () => {
           provide: getModelToken(DriverInvitation.name),
           useValue: driverInvitationsModel,
         },
+        { provide: getModelToken(DriverInvitationBatch.name), useValue: {} },
         { provide: getModelToken(Car.name), useValue: carsModel },
+        {
+          provide: getModelToken(OwnerDrivers.name),
+          useValue: ownerDriversModel,
+        },
+        { provide: getConnectionToken(), useValue: {} },
       ],
     }).compile();
 
-    repository = module.get<DriverInvitationsRepository>(
-      DriverInvitationsRepository,
+    repository = module.get(DriverInvitationsRepository);
+  });
+
+  it('expires an invitation only while it is still sent', async () => {
+    await repository.markExpired(id);
+
+    expect(driverInvitationsModel.updateOne).toHaveBeenCalledWith(
+      { _id: new Types.ObjectId(id), status: DriverInvitationStatus.SENT },
+      { $set: { status: DriverInvitationStatus.EXPIRED } },
     );
   });
 
-  it('adds the driver to the car and marks the invitation accepted', async () => {
-    await expect(repository.acceptInvitation(id)).resolves.toBeUndefined();
+  it("expires a full batch's sent invitations", async () => {
+    await repository.expirePendingInBatch(batchId, session);
 
-    expect(carsModel.findByIdAndUpdate).toHaveBeenCalledWith(
-      invitation.car,
-      { $addToSet: { drivers: invitation.driver } },
-      { returnDocument: 'after' },
-    );
-    expect(driverInvitationsModel.findByIdAndUpdate).toHaveBeenCalledWith(
-      id,
-      { status: DriverInvitationStatus.ACCEPTED },
-      { returnDocument: 'after' },
+    expect(driverInvitationsModel.updateMany).toHaveBeenCalledWith(
+      { batch: batchId, status: DriverInvitationStatus.SENT },
+      { $set: { status: DriverInvitationStatus.EXPIRED } },
+      { session },
     );
   });
 
-  it('throws when the invitation no longer exists', async () => {
-    driverInvitationsModel.findById.mockResolvedValue(null);
+  describe('addDriverToCar', () => {
+    it('adds the driver only while the inviting owner owns the car', async () => {
+      await expect(
+        repository.addDriverToCar(carId, ownerId, driverId, session),
+      ).resolves.toBe(true);
+      expect(carsModel.updateOne).toHaveBeenCalledWith(
+        { _id: carId, owner: ownerId },
+        { $addToSet: { drivers: driverId } },
+        { session },
+      );
+    });
 
-    await expect(repository.acceptInvitation(id)).rejects.toThrow(
-      new NotFoundException('Driver invitation not found'),
-    );
-    expect(carsModel.findByIdAndUpdate).not.toHaveBeenCalled();
+    it('reports a car that changed owner', async () => {
+      carsModel.updateOne.mockResolvedValue({ matchedCount: 0 });
+
+      await expect(
+        repository.addDriverToCar(carId, ownerId, driverId, session),
+      ).resolves.toBe(false);
+    });
   });
 
-  it('does not mark the invitation accepted when its car is missing', async () => {
-    carsModel.findByIdAndUpdate.mockResolvedValue(null);
+  it("upserts the owner's driver list", async () => {
+    await repository.addOwnerDriver(ownerId, driverId, session);
 
-    await expect(repository.acceptInvitation(id)).rejects.toThrow(
-      new NotFoundException('Car not found'),
+    expect(ownerDriversModel.updateOne).toHaveBeenCalledWith(
+      { owner: ownerId },
+      { $addToSet: { drivers: driverId } },
+      { upsert: true, session },
     );
-    expect(driverInvitationsModel.findByIdAndUpdate).not.toHaveBeenCalled();
   });
 });

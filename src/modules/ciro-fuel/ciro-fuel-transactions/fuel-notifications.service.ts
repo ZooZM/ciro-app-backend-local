@@ -4,7 +4,7 @@ import { UsersService } from '../../users/users.service';
 import { CarsService } from '../cars/cars.service';
 import { toIdString } from '../mapper.utils';
 import { PaymentFailureReason } from './enum/payment-failure-reason.enum';
-import { toCents } from '../payment-verifications/utils/money.util';
+import { toCents } from '../common/money.util';
 import {
   paymentCompleted,
   paymentFailed,

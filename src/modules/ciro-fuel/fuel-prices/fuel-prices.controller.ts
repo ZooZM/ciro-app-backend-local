@@ -5,6 +5,7 @@ import { FuelPricesService } from './fuel-prices.service';
 import { UpdateFuelPricesDto } from './dto/update-fuel-prices.dto';
 import { FuelPricesMapper } from './mapper/fuel-prices.mapper';
 
+@UseGuards(JwtAuthGuard)
 @Controller('fuel-prices')
 export class FuelPricesController {
   constructor(private readonly fuelPricesService: FuelPricesService) {}
@@ -20,6 +21,6 @@ export class FuelPricesController {
   @Put()
   async updateFuelPrices(@Body() updateData: UpdateFuelPricesDto) {
     const fuelPrices = await this.fuelPricesService.update(updateData);
-    return fuelPrices ? FuelPricesMapper.toResponseDto(fuelPrices) : null;
+    return FuelPricesMapper.toResponseDto(fuelPrices);
   }
 }

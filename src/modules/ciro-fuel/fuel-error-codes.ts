@@ -19,6 +19,14 @@ export const FuelErrorCode = {
   NOT_FOUND: 'FUEL_NOT_FOUND',
   PLATE_TAKEN: 'FUEL_PLATE_TAKEN',
   INVITE_EXISTS: 'FUEL_INVITE_EXISTS',
+  CONFLICT: 'FUEL_CONFLICT',
+  NOT_CAR_OWNER: 'FUEL_NOT_CAR_OWNER',
+  DEVICE_TAKEN: 'FUEL_DEVICE_TAKEN',
+  INVITE_INVALID: 'FUEL_INVITE_INVALID',
+  INVITE_EXPIRED: 'FUEL_INVITE_EXPIRED',
+  CAR_OWNER_CHANGED: 'FUEL_CAR_OWNER_CHANGED',
+  AWAITING_OWNER_REVIEW: 'FUEL_AWAITING_OWNER_REVIEW',
+  LITERS_EXCEED_TANK: 'FUEL_LITERS_EXCEED_TANK',
 } as const;
 
 export type FuelErrorCodeValue =
@@ -26,11 +34,15 @@ export type FuelErrorCodeValue =
 
 type HttpExceptionCtor = new (response: object) => HttpException;
 
-/** `fuelException(ConflictException, FuelErrorCode.CAR_BUSY, 'msg')`. */
+/**
+ * `fuelException(ConflictException, FuelErrorCode.CAR_BUSY, 'msg')`.
+ * `extra` adds fields to the body, e.g. `{ data: { driverIds } }`.
+ */
 export function fuelException(
   ctor: HttpExceptionCtor,
   code: FuelErrorCodeValue,
   message: string,
+  extra?: Record<string, unknown>,
 ): HttpException {
-  return new ctor({ error: code, message });
+  return new ctor({ ...extra, error: code, message });
 }

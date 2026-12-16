@@ -8,12 +8,16 @@ import {
   OwnerDrivers,
   OwnerDriversSchema,
 } from './schemas/owner-drivers.schema';
+import { Car, CarSchema } from '../cars/schemas/car.schema';
 
 @Module({
   imports: [
     UsersModule,
+    // Car model registered directly to pull removed drivers off the owner's
+    // cars; importing CarsModule is not needed for that.
     MongooseModule.forFeature([
       { name: OwnerDrivers.name, schema: OwnerDriversSchema },
+      { name: Car.name, schema: CarSchema },
     ]),
   ],
   controllers: [OwnerDriversController],

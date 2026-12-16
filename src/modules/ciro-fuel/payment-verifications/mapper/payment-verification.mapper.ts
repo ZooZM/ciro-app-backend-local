@@ -1,10 +1,39 @@
 import { toIdString } from '../../mapper.utils';
+import { ImageKind } from '../consts/payment-verification.constants';
 import {
   DashboardReadingResponse,
   FuelTransactionRefResponse,
+  ManualReviewResponseDto,
   PaymentVerificationResponseDto,
 } from '../interface/payment-verification-response.dto';
-import { PaymentVerification } from '../schemas/payment-verification.schema';
+import {
+  ManualReview,
+  PaymentVerification,
+} from '../schemas/payment-verification.schema';
+
+/** `decidedBy` is left out: it is always the car owner snapshot. */
+function manualReviewDto(
+  review: ManualReview | undefined,
+): ManualReviewResponseDto | undefined {
+  if (!review) return undefined;
+  return {
+    requestedAt: review.requestedAt,
+    reason: review.reason,
+    expiresAt: review.expiresAt,
+    decidedAt: review.decidedAt,
+    approvedLiters: review.approvedLiters,
+    note: review.note,
+  };
+}
+
+/** The authenticated image route; the stored file name is never exposed. */
+function imageUrl(
+  id: string,
+  kind: ImageKind,
+  stored: string | undefined,
+): string | undefined {
+  return stored ? `/payment-verification/${id}/images/${kind}` : undefined;
+}
 
 export class PaymentVerificationMapper {
   /** `ocrRaw` is stored for audit and never returned. */
@@ -36,15 +65,24 @@ export class PaymentVerificationMapper {
     entity: PaymentVerification,
     fuelTransaction?: FuelTransactionRefResponse,
   ): PaymentVerificationResponseDto {
+    const id = toIdString(entity._id);
     return {
-      id: entity._id.toString(),
+      id,
       carId: toIdString(entity.car),
       driverId: toIdString(entity.driver),
       stationId: toIdString(entity.station),
       status: entity.status,
-      carDashboardImageBefore: entity.carDashboardImageBefore,
-      carDashboardImageAfter: entity.carDashboardImageAfter,
-      pumper_image: entity.pumper_image,
+      carDashboardImageBefore: imageUrl(
+        id,
+        'dashboard-before',
+        entity.carDashboardImageBefore,
+      ),
+      carDashboardImageAfter: imageUrl(
+        id,
+        'dashboard-after',
+        entity.carDashboardImageAfter,
+      ),
+      pumper_image: imageUrl(id, 'pump', entity.pumper_image),
       fuelType: entity.fuelType,
       liters: entity.liters,
       unitPrice: entity.unitPrice,
@@ -58,6 +96,7 @@ export class PaymentVerificationMapper {
       carOwnerIdSnapshot: entity.carOwnerIdSnapshot,
       stationFuelTypesSnapshot: entity.stationFuelTypesSnapshot,
       completedAt: entity.completedAt,
+      manualReview: manualReviewDto(entity.manualReview),
       createdAt: entity.createdAt,
       updatedAt: entity.updatedAt,
       readings: PaymentVerificationMapper.readings(entity),

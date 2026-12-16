@@ -1,5 +1,6 @@
 import { toIdString } from '../../mapper.utils';
 import {
+  CiroFuelTransactionAdminResponseDto,
   CiroFuelTransactionDetailResponseDto,
   CiroFuelTransactionResponseDto,
 } from '../interface/ciro-fuel-transaction-response.dto';
@@ -10,12 +11,14 @@ import { Types } from 'mongoose';
 import { CiroFuelTransaction } from '../schemas/ciro-fuel-transaction.schema';
 
 export class CiroFuelTransactionMapper {
+  /** User-facing: leaves out the payment processing internals. */
   static toResponseDto(
     entity: CiroFuelTransaction,
   ): CiroFuelTransactionResponseDto {
     return {
       id: entity._id,
       amountPaid: entity.amountPaid,
+      amountHalalas: entity.amountHalalas,
       amountRefueled: entity.amountRefueled,
       stationId: toIdString(entity.station),
       carId: toIdString(entity.car),
@@ -24,11 +27,7 @@ export class CiroFuelTransactionMapper {
       paymentVerificationId: toIdString(entity.paymentVerification),
       fuelType: entity.fuelType,
       status: entity.status,
-      failureReason: entity.failureReason,
-      paymentProcessingStartedAt: entity.paymentProcessingStartedAt,
-      paymentAttempt: entity.paymentAttempt,
       transferSucceededAt: entity.transferSucceededAt,
-      transferProviderReference: entity.transferProviderReference,
       createdAt: entity.createdAt,
       updatedAt: entity.updatedAt,
     };
@@ -68,6 +67,19 @@ export class CiroFuelTransactionMapper {
         pump: Boolean(session?.pumper_image),
         dashboardAfter: Boolean(session?.carDashboardImageAfter),
       },
+    };
+  }
+
+  /** Adds the payment processing internals, for admins. */
+  static toAdminResponseDto(
+    entity: CiroFuelTransaction,
+  ): CiroFuelTransactionAdminResponseDto {
+    return {
+      ...CiroFuelTransactionMapper.toResponseDto(entity),
+      paymentProcessingStartedAt: entity.paymentProcessingStartedAt,
+      paymentAttempt: entity.paymentAttempt,
+      transferProviderReference: entity.transferProviderReference,
+      failureReason: entity.failureReason,
     };
   }
 

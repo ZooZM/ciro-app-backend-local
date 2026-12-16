@@ -3,6 +3,7 @@ import { Types, Schema as MongooseSchema, HydratedDocument } from 'mongoose';
 import { Car } from '../../cars/schemas/car.schema';
 import { User } from '../../../users/schemas/user.schema';
 import { DriverInvitationStatus } from '../enum/driver-invitation-status.enum';
+import { DriverInvitationBatch } from './driver-invitation-batch.schema';
 
 export type DriverInvitationDocument = HydratedDocument<DriverInvitation>;
 export type DriverInvitationLean = DriverInvitation & { _id: Types.ObjectId };
@@ -28,6 +29,14 @@ export class DriverInvitation {
   })
   status: DriverInvitationStatus;
 
+  /** Set when the invitation was sent in a batch with a `maxAccepted` limit. */
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: DriverInvitationBatch.name,
+    required: false,
+  })
+  batch?: Types.ObjectId;
+
   createdAt: Date;
   updatedAt: Date;
 }
@@ -35,18 +44,33 @@ export class DriverInvitation {
 export const DriverInvitationSchema =
   SchemaFactory.createForClass(DriverInvitation);
 
-/** Old unique index (any status), dropped at startup. */
-export const LEGACY_INVITATION_INDEX = 'owner_1_driver_1_car_1';
+/**
+ * Old invitation indexes, dropped at startup: the any-status unique index,
+ * and the first name of the partial index below (same keys, so it would
+ * block building `one_pending_invitation`).
+ */
+export const LEGACY_INVITATION_INDEXES = [
+  'owner_1_driver_1_car_1',
+  'owner_driver_car_sent_unique',
+];
 
-// B-08: one *open* invitation per owner, driver and car; a rejected or
-// accepted one doesn't block a new invite.
+// At most one unanswered invitation per (owner, driver, car). Answered ones
+// are history, so the same driver can be invited again after a rejection.
 DriverInvitationSchema.index(
   { owner: 1, driver: 1, car: 1 },
   {
-    name: 'owner_driver_car_sent_unique',
     unique: true,
     partialFilterExpression: { status: DriverInvitationStatus.SENT },
+    name: 'one_pending_invitation',
   },
 );
-DriverInvitationSchema.index({ driver: 1, createdAt: -1 });
-DriverInvitationSchema.index({ owner: 1, createdAt: -1 });
+// Paginated sent / received lists, newest first.
+DriverInvitationSchema.index({ owner: 1, createdAt: -1, _id: -1 });
+DriverInvitationSchema.index({ driver: 1, createdAt: -1, _id: -1 });
+// Cascade cleanup of a car's open invitations.
+DriverInvitationSchema.index({ car: 1, status: 1 });
+// Expiring a full batch's remaining invitations.
+DriverInvitationSchema.index(
+  { batch: 1, status: 1 },
+  { partialFilterExpression: { batch: { $exists: true } } },
+);

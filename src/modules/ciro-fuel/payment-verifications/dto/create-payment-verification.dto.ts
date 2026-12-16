@@ -1,15 +1,16 @@
 import {
-  IsMongoId,
   IsNotEmpty,
   IsNumber,
   IsString,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 
 export class CreatePaymentVerificationDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(64)
   nfcId: string;
 
   @IsNumber()

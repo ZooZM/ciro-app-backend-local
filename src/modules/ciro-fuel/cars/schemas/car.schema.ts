@@ -96,13 +96,9 @@ export class Car {
   })
   nfcId?: string;
 
-  @Prop({
-    type: String,
-    required: false,
-    trim: true,
-    unique: true,
-    sparse: true,
-  })
+  // Unused: the QR code carries `nfcId`. Kept so stored values are not lost;
+  // its unique index was dropped (drop `qrCode_1` by hand where it exists).
+  @Prop({ type: String, required: false, trim: true })
   qrCode?: string;
 
   createdAt: Date;
@@ -111,6 +107,10 @@ export class Car {
 
 export const CarSchema = SchemaFactory.createForClass(Car);
 
-CarSchema.index({ owner: 1 });
+// Paginated lists, newest first. The owner index also serves plain owner lookups.
+// Removed indexes (`owner_1`, `nfcId_1_isActive_1`) must be dropped by hand:
+// autoIndex never drops. `nfcId` already has its own unique sparse index.
+CarSchema.index({ owner: 1, createdAt: -1, _id: -1 });
+CarSchema.index({ drivers: 1, createdAt: -1, _id: -1 });
+// B-18: one live car per plate; soft delete unsets the key so it can be reused.
 CarSchema.index({ plateKey: 1 }, { unique: true, sparse: true });
-CarSchema.index({ nfcId: 1, isActive: 1 });

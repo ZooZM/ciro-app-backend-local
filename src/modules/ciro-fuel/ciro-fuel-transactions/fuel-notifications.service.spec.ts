@@ -86,11 +86,11 @@ describe('FuelNotificationsService (B-11)', () => {
   describe('payment failed', () => {
     it("tells the owner a driver's payment failed", async () => {
       await service.paymentFailed(
-        tx({ failureReason: PaymentFailureReason.TRANSFER_ERROR }),
+        tx({ failureReason: PaymentFailureReason.LEDGER_REJECTED }),
       );
       const [, message] = sent();
       expect(message.type).toBe('fuel.payment_failed');
-      expect(message.data?.failureReason).toBe('transfer_error');
+      expect(message.data?.failureReason).toBe('LEDGER_REJECTED');
       expect(message.render('en').title).toBe('Fuel payment failed');
     });
 
@@ -118,7 +118,7 @@ describe('FuelNotificationsService (B-11)', () => {
       await service.paymentFailed(
         tx({
           driver: ownerId,
-          failureReason: PaymentFailureReason.TRANSFER_ERROR,
+          failureReason: PaymentFailureReason.LEDGER_REJECTED,
         }),
       );
       expect(push.sendToUser).not.toHaveBeenCalled();

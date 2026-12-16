@@ -1,10 +1,18 @@
 import { Types } from 'mongoose';
 import type { ClientSession } from 'mongoose';
-import { InsufficientBalanceError } from '../../wallet/ledger.errors';
+import {
+  AccountFrozenError,
+  InsufficientBalanceError,
+  LedgerInvariantError,
+} from '../../wallet/ledger.errors';
 import type { LedgerEntriesRepository } from '../../wallet/repositories/ledger-entries.repository';
 import { EntryType } from '../../wallet/schemas/ledger-entry.schema';
 import type { WalletService } from '../../wallet/wallet.service';
-import { CiroFuelPaymentWalletService } from './ciro-fuel-payment-wallet.service';
+import {
+  CiroFuelPaymentWalletService,
+  FuelPaymentRejectedException,
+} from './ciro-fuel-payment-wallet.service';
+import { PaymentFailureReason } from './enum/payment-failure-reason.enum';
 
 describe('CiroFuelPaymentWalletService', () => {
   const ownerId = new Types.ObjectId();
@@ -133,5 +141,101 @@ describe('CiroFuelPaymentWalletService', () => {
         1,
       ),
     ).rejects.toThrow('Insufficient wallet balance');
+  });
+
+  it.each([
+    [new AccountFrozenError(ownerId), PaymentFailureReason.WALLET_FROZEN],
+    [
+      new LedgerInvariantError('negative balance'),
+      PaymentFailureReason.LEDGER_REJECTED,
+    ],
+  ])('maps %p to a rejection with reason %s', async (ledgerError, reason) => {
+    wallet.transfer.mockRejectedValue(ledgerError);
+
+    const error: unknown = await service
+      .reservePayment(ownerId.toString(), transactionId, amountHalalas, 1)
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(FuelPaymentRejectedException);
+    expect((error as FuelPaymentRejectedException).reason).toBe(reason);
+  });
+
+  it('rethrows other errors unchanged', async () => {
+    const mongoError = new Error('connection reset');
+    wallet.transfer.mockRejectedValue(mongoError);
+
+    await expect(
+      service.reservePayment(
+        ownerId.toString(),
+        transactionId,
+        amountHalalas,
+        1,
+      ),
+    ).rejects.toBe(mongoError);
+  });
+
+  describe('releaseActiveHold', () => {
+    it('returns false when no attempt ever held funds', async () => {
+      await expect(
+        service.releaseActiveHold(
+          ownerId.toString(),
+          transactionId,
+          amountHalalas,
+          3,
+        ),
+      ).resolves.toBe(false);
+      expect(wallet.transfer).not.toHaveBeenCalled();
+    });
+
+    it('reverses the hold of an older attempt that is still active', async () => {
+      await service.reservePayment(
+        ownerId.toString(),
+        transactionId,
+        amountHalalas,
+        1,
+      );
+
+      await expect(
+        service.releaseActiveHold(
+          ownerId.toString(),
+          transactionId,
+          amountHalalas,
+          3,
+        ),
+      ).resolves.toBe(true);
+      expect(wallet.transfer).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: EntryType.PURCHASE_REVERSAL,
+          idempotencyKey: `ciro-fuel-payment:${transactionId}:reversal:1`,
+        }),
+        session,
+      );
+    });
+
+    it('returns false when the latest hold was already released', async () => {
+      await service.reservePayment(
+        ownerId.toString(),
+        transactionId,
+        amountHalalas,
+        1,
+      );
+      await service.releasePayment(
+        ownerId.toString(),
+        transactionId,
+        amountHalalas,
+        1,
+      );
+      wallet.transfer.mockClear();
+
+      await expect(
+        service.releaseActiveHold(
+          ownerId.toString(),
+          transactionId,
+          amountHalalas,
+          2,
+        ),
+      ).resolves.toBe(false);
+      expect(wallet.transfer).not.toHaveBeenCalled();
+    });
   });
 });

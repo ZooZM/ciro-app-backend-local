@@ -10,6 +10,8 @@ import {
   PaymentVerification,
   PaymentVerificationSchema,
 } from '../payment-verifications/schemas/payment-verification.schema';
+import { CarOwnershipsModule } from '../car-ownerships/car-ownerships.module';
+import { CarModelImagesModule } from '../car-model-images/car-model-images.module';
 
 @Module({
   imports: [
@@ -19,6 +21,8 @@ import {
     ]),
     UsersModule,
     OwnerDriversModule,
+    CarOwnershipsModule,
+    CarModelImagesModule,
   ],
   controllers: [CarsController],
   providers: [CarsService, CarsRepository],
