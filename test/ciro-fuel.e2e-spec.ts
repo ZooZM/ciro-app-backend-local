@@ -1,22 +1,3 @@
-// @nestjs/mapped-types ships ESM only, which this jest setup cannot load. The
-// stand-in keeps PartialType's behaviour: inherited rules, all optional.
-jest.mock('@nestjs/mapped-types', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { getMetadataStorage, IsOptional } = require('class-validator');
-  return {
-    PartialType: (Base: new () => object) => {
-      class Partial extends Base {}
-      const names = new Set<string>(
-        getMetadataStorage()
-          .getTargetValidationMetadatas(Base, '', false, false)
-          .map((m: { propertyName: string }) => m.propertyName),
-      );
-      names.forEach((n) => IsOptional()(Partial.prototype, n));
-      return Partial;
-    },
-  };
-});
-
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { getModelToken } from '@nestjs/mongoose';
@@ -54,12 +35,13 @@ describe('Ciro Fuel session (e2e)', () => {
   let owner: TestUser;
   let driver: TestUser;
   let stranger: TestUser;
-  let carId: string;
   let paymentModel: Model<PaymentVerification>;
   let txModel: Model<CiroFuelTransaction>;
   let server: Parameters<typeof request>[0];
   let wallet: WalletService;
   let plateSeq = 0;
+  /** Admin routes sit behind the class JWT guard too: a JWT and the key. */
+  let admin: Record<string, string>;
 
   beforeAll(async () => {
     t = await bootTestApp({
@@ -88,10 +70,12 @@ describe('Ciro Fuel session (e2e)', () => {
     owner = await createUser(t.app, 'Owner');
     driver = await createUser(t.app, 'Driver');
     stranger = await createUser(t.app, 'Stranger');
+    const ops = await createUser(t.app, 'Ops');
+    admin = { ...ops.auth, 'x-admin-key': TEST_ADMIN_KEY };
 
     await request(server)
       .put('/fuel-prices')
-      .set('x-admin-key', TEST_ADMIN_KEY)
+      .set(admin)
       .send({
         gasoline_91: 2.18,
         gasoline_95: 2.33,
@@ -103,7 +87,7 @@ describe('Ciro Fuel session (e2e)', () => {
 
     await request(server)
       .post('/stations')
-      .set('x-admin-key', TEST_ADMIN_KEY)
+      .set(admin)
       .send({
         name: 'Ciro Station',
         lat: STATION.lat,
@@ -136,7 +120,7 @@ describe('Ciro Fuel session (e2e)', () => {
     await t?.close();
   });
 
-  /** A fresh car owned by `owner`, paired with a unique tag. */
+  /** A fresh car owned by `who` (the JWT user), paired with a unique tag. */
   async function newCar(
     over: Record<string, unknown> = {},
     tag = `${TAG}${plateSeq}`,
@@ -154,8 +138,6 @@ describe('Ciro Fuel session (e2e)', () => {
         vehicleCategory: 'sedan',
         fuelType: 'gasoline_95',
         lifeTimeKilometers: 152000,
-        image: '/uploads/x.jpg',
-        owner: owner.id,
         tankCapacity: 60,
         ...over,
       });
@@ -163,7 +145,7 @@ describe('Ciro Fuel session (e2e)', () => {
     const id = (res.body.data as { id: string }).id;
     await request(server)
       .put(`/cars/admin/${id}`)
-      .set('x-admin-key', TEST_ADMIN_KEY)
+      .set(admin)
       .send({ nfcId: tag })
       .expect(200);
     return { id, tag };
@@ -184,6 +166,8 @@ describe('Ciro Fuel session (e2e)', () => {
       unitPrice: '2.33',
       totalAmount: '104.20',
     },
+    // The tank level before fueling: 60 - 10 + 5% leaves room for 44.72 L.
+    levelBefore = '10',
   ) {
     await request(server)
       .post(`/payment-verification/${id}/dashboard-before`)
@@ -203,7 +187,7 @@ describe('Ciro Fuel session (e2e)', () => {
     await request(server)
       .post(`/payment-verification/${id}/dashboard-after`)
       .set(u.auth)
-      .field('currentTankLevelLiters', '45')
+      .field('currentTankLevelLiters', levelBefore)
       .field('odometerKm', '152342')
       .field('distanceToEmptyKm', '610')
       .field('ocrRaw', 'ODO 152342 DTE 610')
@@ -352,9 +336,9 @@ describe('Ciro Fuel session (e2e)', () => {
     60_000,
   );
 
-  it('a low wallet gives a failed transaction with insufficient_balance', async () => {
+  it('a low wallet gives a failed transaction with INSUFFICIENT_BALANCE', async () => {
     const poor = await createUser(t.app, 'Poor owner');
-    const car = await newCar({ owner: poor.id }, undefined, poor);
+    const car = await newCar({}, undefined, poor);
     const id = (
       (await start(poor, car.tag).expect(201)).body.data as { id: string }
     ).id;
@@ -375,8 +359,25 @@ describe('Ciro Fuel session (e2e)', () => {
     }
     expect(tx).toMatchObject({
       status: 'failed',
-      failureReason: 'insufficient_balance',
+      failureReason: 'INSUFFICIENT_BALANCE',
     });
+  }, 60_000);
+
+  it('rejects with fuel-volume-exceeds-tank-space when the tank was not that empty', async () => {
+    const car = await newCar();
+    const id = (
+      (await start(owner, car.tag).expect(201)).body.data as { id: string }
+    ).id;
+    // 60 L tank, 45 L before: only 18 L (with the 5% tolerance) fit.
+    await runToAfter(owner, id, undefined, '45');
+    const done = await request(server)
+      .post(`/payment-verification/${id}/complete`)
+      .set(owner.auth)
+      .expect(200);
+    expect(done.body.data.status).toBe('rejected');
+    expect(done.body.data.rejectionReasons).toEqual([
+      'fuel-volume-exceeds-tank-space',
+    ]);
   }, 60_000);
 
   it('410 after the TTL, with FUEL_SESSION_EXPIRED', async () => {
@@ -476,10 +477,7 @@ describe('Ciro Fuel session (e2e)', () => {
       .expect(200);
     expect(byId.body.data.id).toBe(car.id);
     await request(server).get(`/cars/by-tag/${car.tag}`).expect(401);
-    await request(server)
-      .get(`/cars/by-tag/${car.tag}`)
-      .set('x-admin-key', TEST_ADMIN_KEY)
-      .expect(200);
+    await request(server).get(`/cars/by-tag/${car.tag}`).set(admin).expect(200);
   });
 
   it('keeps the transaction unique per session', async () => {
@@ -502,7 +500,7 @@ describe('Ciro Fuel session (e2e)', () => {
   describe('cancel (B-14) and wallet hint (B-15)', () => {
     it('cancel frees the car, is idempotent, and is final sessions-only 409', async () => {
       const me = await createUser(t.app, 'Cancel owner');
-      const car = await newCar({ owner: me.id }, undefined, me);
+      const car = await newCar({}, undefined, me);
       const started = await start(me, car.tag).expect(201);
       const id = (started.body.data as { id: string }).id;
 
@@ -555,7 +553,7 @@ describe('Ciro Fuel session (e2e)', () => {
       expect(JSON.stringify(ok.body)).not.toMatch(/balance/i);
 
       const poor = await createUser(t.app, 'Hint poor owner');
-      const car = await newCar({ owner: poor.id }, undefined, poor);
+      const car = await newCar({}, undefined, poor);
       const low = await start(poor, car.tag).expect(201);
       expect(low.body.data.ownerWalletCoversFullTank).toBe(false);
 
@@ -574,8 +572,10 @@ describe('Ciro Fuel session (e2e)', () => {
       const car = await newCar();
       for (const path of [
         `/cars/${car.id}`,
-        `/cars/owner/${owner.id}`,
-        `/ciro-fuel-transactions/owner/${owner.id}`,
+        '/cars/me',
+        '/cars/driving',
+        '/ciro-fuel-transactions/me',
+        '/driver-invitations/received',
         '/stations',
         '/fuel-prices',
         '/payment-verification/active',
@@ -585,16 +585,38 @@ describe('Ciro Fuel session (e2e)', () => {
       await request(server).post('/cars').send({}).expect(401);
     });
 
-    it("403 for another user's :ownerId or body owner", async () => {
+    it('admin owner lists need x-admin-key; a JWT user only sees their own', async () => {
+      const car = await newCar();
       await request(server)
-        .get(`/cars/owner/${owner.id}`)
+        .get(`/cars/admin/owner/${owner.id}`)
         .set(stranger.auth)
-        .expect(403);
+        .expect(401);
       await request(server)
-        .get(`/ciro-fuel-transactions/owner/${owner.id}`)
+        .get(`/ciro-fuel-transactions/admin/owner/${owner.id}`)
         .set(stranger.auth)
-        .expect(403);
-      await request(server)
+        .expect(401);
+      const adminList = await request(server)
+        .get(`/cars/admin/owner/${owner.id}`)
+        .set(admin)
+        .expect(200);
+      expect(
+        (adminList.body.data.items as { id: string }[]).some(
+          (c) => c.id === car.id,
+        ),
+      ).toBe(true);
+      const theirs = await request(server)
+        .get('/cars/me')
+        .set(stranger.auth)
+        .expect(200);
+      expect(
+        (theirs.body.data.items as { id: string }[]).some(
+          (c) => c.id === car.id,
+        ),
+      ).toBe(false);
+    });
+
+    it('POST /cars takes the owner from the JWT and rejects a body owner', async () => {
+      const made = await request(server)
         .post('/cars')
         .set(stranger.auth)
         .send({
@@ -604,29 +626,55 @@ describe('Ciro Fuel session (e2e)', () => {
           vehicleCategory: 'sedan',
           fuelType: 'gasoline_95',
           lifeTimeKilometers: 1,
-          image: '/uploads/x.jpg',
+          tankCapacity: 60,
+        })
+        .expect(201);
+      const mine = await request(server)
+        .get('/cars/me')
+        .set(stranger.auth)
+        .expect(200);
+      expect(
+        (mine.body.data.items as { id: string }[]).some(
+          (c) => c.id === made.body.data.id,
+        ),
+      ).toBe(true);
+      await request(server)
+        .post('/cars')
+        .set(stranger.auth)
+        .send({
+          brand: 'Toyota',
+          model: 'Camry',
+          licensePlate: 'ABD9002',
+          vehicleCategory: 'sedan',
+          fuelType: 'gasoline_95',
+          lifeTimeKilometers: 1,
           owner: owner.id,
           tankCapacity: 60,
         })
-        .expect(403);
+        .expect(400);
     });
 
-    it('a car is readable by its owner, not by a stranger; only the owner can change it', async () => {
+    it('a car is readable by its owner; a stranger gets 404 (ids are not probeable)', async () => {
       const car = await newCar();
       await request(server).get(`/cars/${car.id}`).set(owner.auth).expect(200);
+      const notFound = (r: request.Response) =>
+        expect(r.body.error).toBe('FUEL_CAR_NOT_FOUND');
       await request(server)
         .get(`/cars/${car.id}`)
         .set(stranger.auth)
-        .expect(403);
+        .expect(404)
+        .expect(notFound);
       await request(server)
         .put(`/cars/${car.id}`)
         .set(stranger.auth)
         .send({ model: 'Hack' })
-        .expect(403);
+        .expect(404)
+        .expect(notFound);
       await request(server)
         .delete(`/cars/${car.id}`)
         .set(stranger.auth)
-        .expect(403);
+        .expect(404)
+        .expect(notFound);
     });
 
     it('admin writes need x-admin-key', async () => {
@@ -657,8 +705,6 @@ describe('Ciro Fuel session (e2e)', () => {
       vehicleCategory: 'sedan',
       fuelType: 'gasoline_95',
       lifeTimeKilometers: 1,
-      image: '/uploads/x.jpg',
-      owner: owner.id,
       tankCapacity: 60,
       ...over,
     });
@@ -740,14 +786,14 @@ describe('Ciro Fuel session (e2e)', () => {
       expect(gone.body.data.isActive).toBe(false);
 
       const list = await request(server)
-        .get(`/cars/owner/${owner.id}`)
+        .get('/cars/me')
         .set(owner.auth)
         .expect(200);
       expect(
-        (list.body.data as { id: string }[]).some((c) => c.id === car.id),
+        (list.body.data.items as { id: string }[]).some((c) => c.id === car.id),
       ).toBe(false);
-      // History can still resolve the car.
-      await request(server).get(`/cars/${car.id}`).set(owner.auth).expect(200);
+      // A deleted car is gone for the user routes too.
+      await request(server).get(`/cars/${car.id}`).set(owner.auth).expect(404);
     });
 
     it('a deleted car frees its plate', async () => {
@@ -773,7 +819,7 @@ describe('Ciro Fuel session (e2e)', () => {
       request(server)
         .post('/driver-invitations')
         .set(by.auth)
-        .send({ owner: by.id, driver: who.id, car: carId });
+        .send({ driver: who.id, car: carId });
 
     it('invite → accept → driving → start ok → remove → start 403', async () => {
       const car = await newCar();
@@ -797,11 +843,11 @@ describe('Ciro Fuel session (e2e)', () => {
         (sent.body.data as { id: string }[]).some((r) => r.id === invId),
       ).toBe(true);
 
-      // Only the invited driver answers.
+      // Only the invited driver answers; anyone else gets 404.
       await request(server)
         .put(`/driver-invitations/${invId}/accept`)
         .set(stranger.auth)
-        .expect(403);
+        .expect(404);
       await request(server)
         .put(`/driver-invitations/${invId}/accept`)
         .set(driver.auth)
@@ -822,11 +868,16 @@ describe('Ciro Fuel session (e2e)', () => {
         .post(`/payment-verification/${ok.body.data.id}/cancel`)
         .set(driver.auth);
 
-      // B-07: only the owner removes.
+      // B-07: only the owner removes; the driver gets 403, a stranger 404.
+      await request(server)
+        .delete(`/cars/${car.id}/drivers/${driver.id}`)
+        .set(driver.auth)
+        .expect(403)
+        .expect((r) => expect(r.body.error).toBe('FUEL_NOT_CAR_OWNER'));
       await request(server)
         .delete(`/cars/${car.id}/drivers/${driver.id}`)
         .set(stranger.auth)
-        .expect(403);
+        .expect(404);
       await request(server)
         .delete(`/cars/${car.id}/drivers/${driver.id}`)
         .set(owner.auth)
@@ -871,8 +922,9 @@ describe('Ciro Fuel session (e2e)', () => {
       await request(server)
         .post('/driver-invitations')
         .set(stranger.auth)
-        .send({ owner: stranger.id, driver: driver.id, car: car.id })
-        .expect(403);
+        .send({ driver: driver.id, car: car.id })
+        .expect(403)
+        .expect((r) => expect(r.body.error).toBe('FUEL_NOT_CAR_OWNER'));
     });
   });
 
@@ -882,7 +934,7 @@ describe('Ciro Fuel session (e2e)', () => {
       const inv = await request(server)
         .post('/driver-invitations')
         .set(owner.auth)
-        .send({ owner: owner.id, driver: driver.id, car: car.id })
+        .send({ driver: driver.id, car: car.id })
         .expect(201);
       await request(server)
         .put(`/driver-invitations/${inv.body.data.id}/accept`)
@@ -918,6 +970,27 @@ describe('Ciro Fuel session (e2e)', () => {
         updatedAt: expect.any(String),
       });
       expect(JSON.stringify(detail.body)).not.toContain('ocrRaw');
+
+      // The owner's history and the driver's driven list, paginated.
+      const mine = await request(server)
+        .get('/ciro-fuel-transactions/me')
+        .set(owner.auth)
+        .expect(200);
+      expect(mine.body.data).toHaveProperty('nextCursor');
+      expect(
+        (mine.body.data.items as { id: string }[]).some((x) => x.id === txId),
+      ).toBe(true);
+      const driven = await request(server)
+        .get('/ciro-fuel-transactions/me/driven')
+        .set(driver.auth)
+        .expect(200);
+      expect(
+        (driven.body.data.items as { id: string }[]).some((x) => x.id === txId),
+      ).toBe(true);
+      await request(server)
+        .get(`/ciro-fuel-transactions/${txId}`)
+        .set(stranger.auth)
+        .expect(404);
 
       // The owner reads the session and its three images (JPEG).
       await request(server)
