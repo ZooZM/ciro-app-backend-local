@@ -6,7 +6,6 @@ import {
   IsNotEmpty,
   IsNumber,
   IsOptional,
-  IsPositive,
   IsString,
   Matches,
   Max,
@@ -15,6 +14,7 @@ import {
 } from 'class-validator';
 import { VehicleCategory } from '../enum/vehicle-category.enum';
 import { FuelTypes } from '../../fuel-prices/enum/fuel-types-enum';
+import { OwnershipCategory } from '../enum/ownership-category.enum';
 import {
   CAR_TEXT_MAX_LENGTH,
   MAX_LIFETIME_KILOMETERS,
@@ -69,7 +69,11 @@ export class CreateCarDto {
   owner: string;
 
   @IsNumber()
-  @IsPositive()
+  @Min(1)
   @Max(MAX_TANK_CAPACITY_LITERS)
   tankCapacity: number;
+
+  @IsEnum(OwnershipCategory)
+  @IsOptional()
+  ownershipCategory?: OwnershipCategory;
 }

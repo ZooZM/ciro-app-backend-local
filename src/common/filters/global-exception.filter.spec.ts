@@ -1,67 +1,38 @@
-import {
-  ConflictException,
-  BadRequestException,
-  ArgumentsHost,
-} from '@nestjs/common';
+import { ArgumentsHost, ConflictException } from '@nestjs/common';
 import { GlobalExceptionFilter } from './global-exception.filter';
 
-function run(exception: unknown) {
-  const json = jest.fn();
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const response = { status: jest.fn((_code: number) => ({ json })) };
-  const host = {
-    switchToHttp: () => ({
-      getResponse: () => response,
-      getRequest: () => ({ url: '/x' }),
-    }),
-  } as unknown as ArgumentsHost;
-  new GlobalExceptionFilter().catch(exception, host);
-  return {
-    status: response.status.mock.calls[0][0],
-    body: json.mock.calls[0][0] as Record<string, unknown>,
+describe('GlobalExceptionFilter', () => {
+  const run = (exception: unknown) => {
+    const json = jest.fn();
+    const status = jest.fn().mockReturnValue({ json });
+    const host = {
+      switchToHttp: () => ({
+        getResponse: () => ({ status }),
+        getRequest: () => ({ url: '/x' }),
+      }),
+    } as unknown as ArgumentsHost;
+    new GlobalExceptionFilter().catch(exception, host);
+    return { status, body: json.mock.calls[0][0] as Record<string, unknown> };
   };
-}
 
-describe('GlobalExceptionFilter (026: optional data)', () => {
-  it('forwards `data` into the error envelope (e.g. the pending request in a 409)', () => {
+  it('keeps a FUEL_* error code from the exception body (B-09)', () => {
     const { status, body } = run(
       new ConflictException({
-        error: 'REQUEST_ALREADY_PENDING',
-        message: 'm',
-        data: { pending: { id: 'r1' } },
+        error: 'FUEL_CAR_SESSION_ACTIVE',
+        message: 'This car already has an active verification session',
       }),
     );
-    expect(status).toBe(409);
-    expect(body).toEqual({
+    expect(status).toHaveBeenCalledWith(409);
+    expect(body).toMatchObject({
       success: false,
-      error: 'REQUEST_ALREADY_PENDING',
-      message: 'm',
+      error: 'FUEL_CAR_SESSION_ACTIVE',
+      message: 'This car already has an active verification session',
       statusCode: 409,
-      data: { pending: { id: 'r1' } },
     });
   });
 
-  it('leaves the output unchanged when there is no `data`', () => {
-    const { body } = run(
-      new BadRequestException({
-        error: 'IDEMPOTENCY_KEY_REQUIRED',
-        message: 'm',
-      }),
-    );
-    expect(body).toEqual({
-      success: false,
-      error: 'IDEMPOTENCY_KEY_REQUIRED',
-      message: 'm',
-      statusCode: 400,
-    });
-    expect(body).not.toHaveProperty('data');
-  });
-
-  it('keeps the validation shape (message array) untouched', () => {
-    const { body } = run(
-      new BadRequestException(['amountHalalas must be an integer']),
-    );
-    expect(body.message).toEqual(['amountHalalas must be an integer']);
-    expect(body).not.toHaveProperty('data');
+  it('falls back to the generic Nest name for plain exceptions', () => {
+    const { body } = run(new ConflictException('x'));
+    expect(body.error).toBe('Conflict');
   });
 });

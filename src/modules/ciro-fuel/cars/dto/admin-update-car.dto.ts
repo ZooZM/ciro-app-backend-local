@@ -1,5 +1,6 @@
 import { PartialType } from '@nestjs/mapped-types';
 import { UpdateCarDto } from './update-car.dto';
+import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsNotEmpty,
@@ -25,6 +26,9 @@ export class AdminUpdateCarDto extends PartialType(UpdateCarDto) {
   @IsOptional()
   gpsId?: string;
 
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
   @IsString()
   @IsNotEmpty()
   @MaxLength(DEVICE_ID_MAX_LENGTH)

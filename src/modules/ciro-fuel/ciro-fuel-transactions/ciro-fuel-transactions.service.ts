@@ -9,8 +9,12 @@ import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import { CreateCiroFuelTransactionDto } from './dto/create-ciro-fuel-transaction.dto';
 import { CiroFuelTransactionsRepository } from './ciro-fuel-transactions.repository';
-import type { CiroFuelTransactionLean } from './schemas/ciro-fuel-transaction.schema';
+import type {
+  CiroFuelTransaction,
+  CiroFuelTransactionLean,
+} from './schemas/ciro-fuel-transaction.schema';
 import type { CursorQuery, Page } from '../common/pagination';
+import { FuelErrorCode, fuelException } from '../fuel-error-codes';
 import { TransactionsService } from '../../transactions/transactions.service';
 import { TransactionType } from '../../transactions/enum/transaction-type.enum';
 import { toIdString } from '../mapper.utils';
@@ -28,6 +32,14 @@ import {
 import type { CiroFuelPaymentConfig } from './ciro-fuel-payment.constants';
 
 export const FUEL_TRANSACTION_NOT_FOUND = 'Fuel transaction not found';
+
+function transactionNotFound() {
+  return fuelException(
+    NotFoundException,
+    FuelErrorCode.NOT_FOUND,
+    FUEL_TRANSACTION_NOT_FOUND,
+  );
+}
 
 @Injectable()
 export class CiroFuelTransactionsService {
@@ -150,7 +162,25 @@ export class CiroFuelTransactionsService {
     const transaction = await this.ciroFuelTransactionsRepository.findById(id);
 
     if (!transaction) {
-      throw new NotFoundException(FUEL_TRANSACTION_NOT_FOUND);
+      throw transactionNotFound();
+    }
+
+    return transaction;
+  }
+
+  /**
+   * B-16: the transaction with car, driver, station and session filled in.
+   * Only the paying owner or the driver; anyone else gets 404.
+   */
+  async findDetailByIdFor(
+    id: string,
+    userId: string,
+  ): Promise<CiroFuelTransaction> {
+    const transaction =
+      await this.ciroFuelTransactionsRepository.findDetailById(id);
+
+    if (!transaction || !this.isParty(transaction, userId)) {
+      throw transactionNotFound();
     }
 
     return transaction;
@@ -163,14 +193,19 @@ export class CiroFuelTransactionsService {
   ): Promise<CiroFuelTransactionLean> {
     const transaction = await this.findById(id);
 
-    if (
-      toIdString(transaction.owner) !== userId &&
-      toIdString(transaction.driver) !== userId
-    ) {
-      throw new NotFoundException(FUEL_TRANSACTION_NOT_FOUND);
+    if (!this.isParty(transaction, userId)) {
+      throw transactionNotFound();
     }
 
     return transaction;
+  }
+
+  findByPaymentVerification(
+    paymentVerificationId: string,
+  ): Promise<CiroFuelTransactionLean | null> {
+    return this.ciroFuelTransactionsRepository.findByPaymentVerification(
+      paymentVerificationId,
+    );
   }
 
   /** Fuel the owner paid for, newest first. */
@@ -192,6 +227,16 @@ export class CiroFuelTransactionsService {
     return this.ciroFuelTransactionsRepository.findPageByDriverId(
       driverId,
       query,
+    );
+  }
+
+  private isParty(
+    transaction: Pick<CiroFuelTransaction, 'owner' | 'driver'>,
+    userId: string,
+  ): boolean {
+    return (
+      toIdString(transaction.owner) === userId ||
+      toIdString(transaction.driver) === userId
     );
   }
 }

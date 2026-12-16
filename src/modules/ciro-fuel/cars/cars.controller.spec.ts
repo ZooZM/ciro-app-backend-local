@@ -13,6 +13,7 @@ import { CreateMyCarDto } from './dto/create-my-car.dto';
 import { UpdateCarDto } from './dto/update-car.dto';
 import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
 import { VehicleCategory } from './enum/vehicle-category.enum';
+import { OwnershipCategory } from './enum/ownership-category.enum';
 import { Car } from './schemas/car.schema';
 import { FuelTypes } from '../fuel-prices/enum/fuel-types-enum';
 import { CarMapper } from './mapper/car.mapper';
@@ -46,6 +47,7 @@ describe('CarsController', () => {
     fuelType: FuelTypes.GASOLINE_91,
     lifeTimeKilometers: 12000,
     tankCapacity: 60,
+    ownershipCategory: OwnershipCategory.PRIVATE,
     image: 'https://example.com/car.jpg',
     isActive: true,
     owner: new Types.ObjectId(ownerId),

@@ -42,6 +42,8 @@ describe('DriverInvitationsService', () => {
     expirePendingInBatch: jest.Mock;
     addDriverToCar: jest.Mock;
     addOwnerDriver: jest.Mock;
+    findReceived: jest.Mock;
+    findSent: jest.Mock;
   };
   let usersService: { exists: jest.Mock };
   let carsService: { findById: jest.Mock };
@@ -91,6 +93,8 @@ describe('DriverInvitationsService', () => {
       expirePendingInBatch: jest.fn(),
       addDriverToCar: jest.fn().mockResolvedValue(true),
       addOwnerDriver: jest.fn(),
+      findReceived: jest.fn(),
+      findSent: jest.fn(),
     };
     usersService = { exists: jest.fn().mockResolvedValue(true) };
     carsService = { findById: jest.fn().mockResolvedValue(car) };
@@ -552,6 +556,54 @@ describe('DriverInvitationsService', () => {
       await expect(service.remove(id)).rejects.toThrow(
         new NotFoundException(INVITATION_NOT_FOUND),
       );
+    });
+  });
+
+  describe('B-08 error codes', () => {
+    it('a driver with an open invitation is 409 FUEL_INVITE_EXISTS with the driver ids', async () => {
+      repository.findPendingDriverIds.mockResolvedValue([
+        new Types.ObjectId(driverId),
+      ]);
+
+      const err = await service.create(ownerId, createDto).catch((e) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        error: 'FUEL_INVITE_EXISTS',
+        message: INVITATION_ALREADY_PENDING,
+        data: { driverIds: [driverId] },
+      });
+    });
+
+    it('the unique index turns a lost race into the same 409', async () => {
+      repository.createMany.mockRejectedValue({ code: 11000 });
+
+      const err = await service.create(ownerId, createDto).catch((e) => e);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        error: 'FUEL_INVITE_EXISTS',
+      });
+    });
+
+    it('anyone but the main owner is 403 FUEL_NOT_CAR_OWNER', async () => {
+      const err = await service.create(strangerId, createDto).catch((e) => e);
+      expect((err as ForbiddenException).getResponse()).toMatchObject({
+        error: 'FUEL_NOT_CAR_OWNER',
+      });
+    });
+  });
+
+  describe('B-06 lists', () => {
+    it('received is filtered by the JWT user', async () => {
+      const list = [invitation()];
+      repository.findReceived.mockResolvedValue(list);
+      await expect(service.findReceived(driverId)).resolves.toBe(list);
+      expect(repository.findReceived).toHaveBeenCalledWith(driverId);
+    });
+
+    it('sent is filtered by the JWT user', async () => {
+      const list = [invitation()];
+      repository.findSent.mockResolvedValue(list);
+      await expect(service.findSent(ownerId)).resolves.toBe(list);
+      expect(repository.findSent).toHaveBeenCalledWith(ownerId);
     });
   });
 });

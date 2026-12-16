@@ -43,8 +43,9 @@ describe('renderPlaceholderPng', () => {
   it('holds one filtered row per line, with a car on the background', () => {
     const raw = inflateSync(chunks(png)[1].data);
     const rowLength = 1 + PLACEHOLDER_WIDTH * 3;
-    const pixel = (x: number, y: number) =>
-      [...raw.subarray(y * rowLength + 1 + x * 3, y * rowLength + 4 + x * 3)];
+    const pixel = (x: number, y: number) => [
+      ...raw.subarray(y * rowLength + 1 + x * 3, y * rowLength + 4 + x * 3),
+    ];
 
     expect(raw.length).toBe(rowLength * PLACEHOLDER_HEIGHT);
     expect(pixel(5, 5)).toEqual([238, 241, 244]); // background

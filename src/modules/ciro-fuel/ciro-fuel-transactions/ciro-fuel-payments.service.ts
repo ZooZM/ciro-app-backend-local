@@ -14,6 +14,7 @@ import type {
 import { CIRO_FUEL_PAYMENT_CONFIG } from './ciro-fuel-payment.constants';
 import type { CiroFuelPaymentConfig } from './ciro-fuel-payment.constants';
 import { PaymentFailureReason } from './enum/payment-failure-reason.enum';
+import { FuelNotificationsService } from './fuel-notifications.service';
 
 @Injectable()
 export class CiroFuelPaymentsService {
@@ -24,6 +25,7 @@ export class CiroFuelPaymentsService {
     private readonly paymentWallet: CiroFuelPaymentWalletService,
     @Inject(CIRO_FUEL_TRANSFER_PROVIDER)
     private readonly transferProvider: CiroFuelTransferProvider,
+    private readonly notifications: FuelNotificationsService,
     @Inject(CIRO_FUEL_PAYMENT_CONFIG)
     private readonly config: CiroFuelPaymentConfig,
   ) {}
@@ -179,11 +181,13 @@ export class CiroFuelPaymentsService {
     attempt: number,
     reason: PaymentFailureReason,
   ): Promise<void> {
-    await this.ciroFuelTransactionsRepository.markPaymentFailed(
+    const failed = await this.ciroFuelTransactionsRepository.markPaymentFailed(
       transactionId,
       attempt,
       reason,
     );
+    // B-11: tell the owner and driver; insufficient balance carries a wallet hint.
+    if (failed) await this.notifications.paymentFailed(failed);
     const log =
       reason === PaymentFailureReason.INSUFFICIENT_BALANCE ? 'warn' : 'error';
     this.logger[log](
@@ -205,5 +209,6 @@ export class CiroFuelPaymentsService {
         'Lost the payment claim while recording payment completion',
       );
     }
+    await this.notifications.paymentCompleted(completed);
   }
 }

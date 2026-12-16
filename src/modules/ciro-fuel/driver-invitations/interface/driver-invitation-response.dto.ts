@@ -1,5 +1,8 @@
 import { DriverInvitationStatus } from '../enum/driver-invitation-status.enum';
-import { CarSummaryResponseDto } from '../../cars/interface/car-response.dto';
+import {
+  CarSummaryResponseDto,
+  PopulatedUserResponseDto,
+} from '../../cars/interface/car-response.dto';
 
 export interface DriverInvitationResponseDto {
   id: string;
@@ -18,6 +21,10 @@ export interface PopulatedDriverInvitationResponseDto extends Omit<
   'carId'
 > {
   car: CarSummaryResponseDto;
+  /** Set on `/received`. */
+  owner?: PopulatedUserResponseDto;
+  /** Set on `/sent`. */
+  driver?: PopulatedUserResponseDto;
 }
 
 export interface DriverInvitationBatchResponseDto {

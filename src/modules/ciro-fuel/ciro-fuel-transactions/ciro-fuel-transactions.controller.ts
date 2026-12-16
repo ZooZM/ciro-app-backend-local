@@ -73,15 +73,17 @@ export class CiroFuelTransactionsController {
     );
   }
 
+  /** B-16: owner or driver only, with car, driver, station and readings. */
   @Get(':id')
   async findById(
     @Req() req: AuthedRequest,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    const transaction = await this.ciroFuelTransactionsService.findByIdFor(
-      id,
-      req.user.userId,
-    );
-    return CiroFuelTransactionMapper.toResponseDto(transaction);
+    const transaction =
+      await this.ciroFuelTransactionsService.findDetailByIdFor(
+        id,
+        req.user.userId,
+      );
+    return CiroFuelTransactionMapper.toDetailResponseDto(transaction);
   }
 }

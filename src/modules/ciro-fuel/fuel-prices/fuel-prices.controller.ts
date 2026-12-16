@@ -10,6 +10,7 @@ import { FuelPricesMapper } from './mapper/fuel-prices.mapper';
 export class FuelPricesController {
   constructor(private readonly fuelPricesService: FuelPricesService) {}
 
+  @UseGuards(JwtAuthGuard)
   @Get()
   async getFuelPrices() {
     const fuelPrices = await this.fuelPricesService.getCurrent();

@@ -48,6 +48,14 @@ export class CarsController {
     return mapPage(page, (car) => CarMapper.toResponseDto(car));
   }
 
+  // Admin lookup by tag id. Kept off `:id` so `GET /cars/:id` is reachable (B-04).
+  @UseGuards(AdminKeyGuard)
+  @Get('by-tag/:nfcId')
+  async findCarByTag(@Param('nfcId') nfcId: string) {
+    const car = await this.carsService.findActiveByNfcId(nfcId);
+    return CarMapper.toCarSummaryResponseDto(car);
+  }
+
   @UseGuards(AdminKeyGuard)
   @Put('admin/:id')
   async adminUpdate(
@@ -98,6 +106,13 @@ export class CarsController {
     return mapPage(page, (car) =>
       CarMapper.toViewerResponseDto(car, req.user.userId),
     );
+  }
+
+  /** B-05: every active car the caller drives, with the owner populated. */
+  @Get('driving')
+  async findDrivingWithOwner(@Req() req: AuthedRequest) {
+    const cars = await this.carsService.findDriving(req.user.userId);
+    return cars.map((car) => CarMapper.toPopulatedResponseDto(car));
   }
 
   /** The QR code carries the car's nfcId. Only people on the car get it. */

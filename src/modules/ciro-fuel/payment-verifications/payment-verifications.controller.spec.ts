@@ -5,6 +5,10 @@ import { CreatePaymentVerificationDto } from './dto/create-payment-verification.
 import { CreatePumpReadingDto } from './dto/create-pump-reading.dto';
 import { FuelTypes } from '../fuel-prices/enum/fuel-types-enum';
 import { Types } from 'mongoose';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { CreateDashboardBeforeDto } from './dto/create-dashboard-before.dto';
+import { CreateDashboardAfterDto } from './dto/create-dashboard-after.dto';
 import { PaymentVerificationStatus } from './enum/payment-verification-status.enum';
 import { PaymentVerificationMapper } from './mapper/payment-verification.mapper';
 
@@ -13,11 +17,16 @@ describe('PaymentVerificationsController', () => {
   let service: {
     start: jest.Mock;
     get: jest.Mock;
+    getForDriverOrOwner: jest.Mock;
     findPageForDriver: jest.Mock;
     uploadDashboardBefore: jest.Mock;
     uploadPumpReading: jest.Mock;
     uploadDashboardAfter: jest.Mock;
     complete: jest.Mock;
+    cancel: jest.Mock;
+    toResponse: jest.Mock;
+    toStartResponse: jest.Mock;
+    findActiveForDriver: jest.Mock;
     requestManualReview: jest.Mock;
     findPendingReviewsForOwner: jest.Mock;
     getReviewForOwner: jest.Mock;
@@ -38,11 +47,23 @@ describe('PaymentVerificationsController', () => {
     service = {
       start: jest.fn(),
       get: jest.fn(),
+      getForDriverOrOwner: jest.fn(),
       findPageForDriver: jest.fn(),
       uploadDashboardBefore: jest.fn(),
       uploadPumpReading: jest.fn(),
       uploadDashboardAfter: jest.fn(),
       complete: jest.fn(),
+      cancel: jest.fn(),
+      toResponse: jest.fn((v: never) =>
+        Promise.resolve(PaymentVerificationMapper.toResponseDto(v)),
+      ),
+      toStartResponse: jest.fn((v: never) =>
+        Promise.resolve({
+          ...PaymentVerificationMapper.toResponseDto(v),
+          ownerWalletCoversFullTank: true,
+        }),
+      ),
+      findActiveForDriver: jest.fn(),
       requestManualReview: jest.fn(),
       findPendingReviewsForOwner: jest.fn(),
       getReviewForOwner: jest.fn(),
@@ -68,20 +89,39 @@ describe('PaymentVerificationsController', () => {
     const request = { user: { userId: '507f1f77bcf86cd799439011' } };
     service.start.mockResolvedValue(verification);
 
-    await expect(controller.start(request, dto)).resolves.toEqual(
-      PaymentVerificationMapper.toResponseDto(verification),
-    );
+    await expect(controller.start(request, dto)).resolves.toEqual({
+      ...PaymentVerificationMapper.toResponseDto(verification),
+      ownerWalletCoversFullTank: true,
+    });
     expect(service.start).toHaveBeenCalledWith(request.user.userId, dto);
+  });
+
+  it('cancels the open session for the authenticated driver', async () => {
+    const request = { user: { userId: '507f1f77bcf86cd799439013' } };
+    const canceled = {
+      ...verification,
+      status: PaymentVerificationStatus.CANCELED,
+    };
+    service.cancel.mockResolvedValue(canceled);
+
+    await expect(
+      controller.cancel(request, verification._id.toString()),
+    ).resolves.toEqual(PaymentVerificationMapper.toResponseDto(canceled));
+    expect(service.cancel).toHaveBeenCalledWith(
+      verification._id.toString(),
+      request.user.userId,
+    );
   });
 
   it('maps a verification fetched for the authenticated driver', async () => {
     const request = { user: { userId: '507f1f77bcf86cd799439013' } };
-    service.get.mockResolvedValue(verification);
+    service.getForDriverOrOwner.mockResolvedValue(verification);
 
     await expect(controller.get(request, verificationId)).resolves.toEqual(
       PaymentVerificationMapper.toResponseDto(verification),
     );
-    expect(service.get).toHaveBeenCalledWith(
+    // B-16: the driver or the car's owner may read it.
+    expect(service.getForDriverOrOwner).toHaveBeenCalledWith(
       verificationId,
       request.user.userId,
     );
@@ -132,6 +172,22 @@ describe('PaymentVerificationsController', () => {
       dto,
       file,
     );
+  });
+
+  it("returns the caller's open session, or null (B-13)", async () => {
+    const request = { user: { userId: '507f1f77bcf86cd799439013' } };
+    service.findActiveForDriver.mockResolvedValue(verification);
+    await expect(controller.getActive(request)).resolves.toEqual(
+      PaymentVerificationMapper.toResponseDto(verification),
+    );
+    service.findActiveForDriver.mockResolvedValue(null);
+    await expect(controller.getActive(request)).resolves.toBeNull();
+  });
+
+  it('routes GET /active before GET /:id', () => {
+    const proto = PaymentVerificationsController.prototype;
+    const names = Object.getOwnPropertyNames(proto);
+    expect(names.indexOf('getActive')).toBeLessThan(names.indexOf('get'));
   });
 
   describe('manual verification', () => {
@@ -253,5 +309,51 @@ describe('PaymentVerificationMapper', () => {
       expect.objectContaining({ decidedAt, approvedLiters: 20 }),
     );
     expect(dto.manualReview).not.toHaveProperty('decidedBy');
+  });
+});
+
+describe('dashboard readings DTOs (B-01)', () => {
+  const check = async (cls: new () => object, plain: object) => {
+    return validate(plainToInstance(cls, plain));
+  };
+
+  it('accepts valid readings sent as multipart strings', async () => {
+    const errors = await check(CreateDashboardBeforeDto, {
+      odometerKm: '152340',
+      distanceToEmptyKm: '80',
+      dashboardQrValue: 'ciro-fuel:car:04A2',
+      ocrRaw: 'ODO 152340',
+    });
+    expect(errors).toHaveLength(0);
+  });
+
+  it.each([
+    ['odometerKm', '2000000'],
+    ['odometerKm', '-1'],
+    ['odometerKm', '1.5'],
+    ['distanceToEmptyKm', '1501'],
+    ['dashboardQrValue', 'x'.repeat(257)],
+    ['ocrRaw', 'x'.repeat(4001)],
+  ])('rejects %s = %s', async (field, value) => {
+    const errors = await check(CreateDashboardBeforeDto, { [field]: value });
+    expect(errors.length).toBeGreaterThan(0);
+  });
+
+  it('dashboard-after validates the same ranges', async () => {
+    expect(
+      await check(CreateDashboardAfterDto, {
+        currentTankLevelLiters: '45',
+        odometerKm: '152342',
+        distanceToEmptyKm: '610',
+      }),
+    ).toHaveLength(0);
+    expect(
+      (
+        await check(CreateDashboardAfterDto, {
+          currentTankLevelLiters: '45',
+          distanceToEmptyKm: '9999',
+        })
+      ).length,
+    ).toBeGreaterThan(0);
   });
 });

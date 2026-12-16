@@ -8,6 +8,7 @@ import {
 } from './schemas/payment-verification.schema';
 import { PaymentVerificationStatus } from './enum/payment-verification-status.enum';
 import {
+  ACTIVE_PAYMENT_VERIFICATION_STATUSES,
   EVIDENCE_PURGE_STATUSES,
   IMAGE_FIELDS,
   IN_PROGRESS_PAYMENT_VERIFICATION_STATUSES,
@@ -86,6 +87,21 @@ export class PaymentVerificationsRepository {
         { car: carId, $or: staleFilter(idleCutoff, now) },
         { $set: { status: PaymentVerificationStatus.EXPIRED } },
       )
+      .exec();
+  }
+
+  /** The driver's newest open session that has not idled past the TTL. */
+  findActiveForDriver(
+    driverId: string,
+    notIdleSince: Date,
+  ): Promise<PaymentVerificationDocument | null> {
+    return this.paymentVerificationModel
+      .findOne({
+        driver: driverId,
+        status: { $in: ACTIVE_PAYMENT_VERIFICATION_STATUSES },
+        updatedAt: { $gte: notIdleSince },
+      })
+      .sort({ updatedAt: -1 })
       .exec();
   }
 
@@ -310,6 +326,27 @@ export class PaymentVerificationsRepository {
         },
         { $set: changes },
         { returnDocument: 'after', runValidators: true },
+      )
+      .exec();
+  }
+
+  /**
+   * B-14: atomically moves the driver's open session to canceled. Returns null
+   * when it is not the driver's or is no longer open.
+   */
+  cancelOpenForDriver(
+    id: string,
+    driverId: string,
+  ): Promise<PaymentVerificationDocument | null> {
+    return this.paymentVerificationModel
+      .findOneAndUpdate(
+        {
+          _id: id,
+          driver: driverId,
+          status: { $in: ACTIVE_PAYMENT_VERIFICATION_STATUSES },
+        },
+        { $set: { status: PaymentVerificationStatus.CANCELED } },
+        { returnDocument: 'after' },
       )
       .exec();
   }

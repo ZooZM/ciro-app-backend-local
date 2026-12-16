@@ -7,6 +7,7 @@ import { CreateStationDto } from './dto/create-station.dto';
 import { UpdateStationDto } from './dto/update-station.dto';
 import { StationsRepository, StationUpdate } from './stations.repository';
 import { EARTH_RADIUS } from '../../../common/consts/geo.consts';
+import { FuelErrorCode, fuelException } from '../fuel-error-codes';
 import { Location, StationLean } from './schemas/station.schema';
 import { CursorQuery, Page } from '../common/pagination';
 import { CiroFuelCacheService } from '../common/ciro-fuel-cache.service';
@@ -16,14 +17,42 @@ const MIN_DISTANCE_METERS = 10;
 // $centerSphere takes radians: 10 meters / Earth radius in meters.
 const MIN_DISTANCE_BETWEEN_STATIONS = MIN_DISTANCE_METERS / EARTH_RADIUS;
 
+/** How close a driver must be to a station to start a session (B-10). */
+function stationRadiusMeters(): number {
+  const value = Number(process.env.CIRO_FUEL_STATION_RADIUS_M);
+  return Number.isFinite(value) && value > 0 ? value : 75;
+}
+
+function distanceMeters(
+  a: { lng: number; lat: number },
+  b: { lng: number; lat: number },
+): number {
+  const rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad;
+  const dLng = (b.lng - a.lng) * rad;
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * EARTH_RADIUS * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
 const STATIONS_CACHE = 'stations';
 const STATIONS_CACHE_TTL_SECONDS = 10 * 60;
 
 export const STATION_NOT_FOUND = 'Station not found';
 export const STATION_ALREADY_EXISTS =
   'A station with this name and address already exists';
-export const NO_STATION_NEARBY = `No active station within ${MIN_DISTANCE_METERS} meters of this location`;
+export const noStationNearby = (radiusMeters: number) =>
+  `No station exists within ${radiusMeters} meters of this location`;
 export const STATION_TOO_CLOSE = `A station already exists within ${MIN_DISTANCE_METERS} meters of this location`;
+
+function stationNotFound() {
+  return fuelException(
+    NotFoundException,
+    FuelErrorCode.NOT_FOUND,
+    STATION_NOT_FOUND,
+  );
+}
 
 /**
  * Reads of single stations and list pages are cached in Redis. Every write
@@ -85,7 +114,7 @@ export class StationsService {
       STATIONS_CACHE_TTL_SECONDS,
       () => this.stationsRepository.findLeanById(id),
     );
-    if (!station) throw new NotFoundException(STATION_NOT_FOUND);
+    if (!station) throw stationNotFound();
     return station;
   }
 
@@ -98,19 +127,47 @@ export class StationsService {
     return this.stationsRepository.findLeanById(id);
   }
 
-  /** The nearest active station within 10 meters; 404 when there is none. */
+  /**
+   * The nearest **active** station within the radius (B-10). Throws 404
+   * `FUEL_NO_STATION_NEARBY` when none is near, and 409 `FUEL_STATION_INACTIVE`
+   * when only inactive ones are. Not cached.
+   */
   async findNearbyStation(lng: number, lat: number): Promise<StationLean> {
-    const station = await this.stationsRepository.findNearestActive(
+    const radiusMeters = stationRadiusMeters();
+    const candidates = await this.stationsRepository.findWithin(
       lng,
       lat,
-      MIN_DISTANCE_METERS,
+      radiusMeters / EARTH_RADIUS,
     );
 
-    if (!station) {
-      throw new NotFoundException(NO_STATION_NEARBY);
-    }
+    const here = { lng, lat };
+    const byDistance = candidates
+      .map((station) => ({
+        station,
+        distance: distanceMeters(here, {
+          lng: station.location.coordinates[0],
+          lat: station.location.coordinates[1],
+        }),
+      }))
+      .filter((c) => c.distance <= radiusMeters)
+      .sort((x, y) => x.distance - y.distance);
 
-    return station;
+    if (byDistance.length === 0) {
+      throw fuelException(
+        NotFoundException,
+        FuelErrorCode.NO_STATION_NEARBY,
+        noStationNearby(radiusMeters),
+      );
+    }
+    const active = byDistance.find((c) => c.station.isActive !== false);
+    if (!active) {
+      throw fuelException(
+        ConflictException,
+        FuelErrorCode.STATION_INACTIVE,
+        'Station is not active',
+      );
+    }
+    return active.station;
   }
 
   async update(
@@ -132,7 +189,7 @@ export class StationsService {
     } catch (error) {
       rethrowDuplicateKey(error, STATION_ALREADY_EXISTS);
     }
-    if (!station) throw new NotFoundException(STATION_NOT_FOUND);
+    if (!station) throw stationNotFound();
 
     await this.cache.invalidate(STATIONS_CACHE);
     return station;
@@ -144,7 +201,7 @@ export class StationsService {
    */
   async remove(id: string): Promise<StationLean> {
     const station = await this.stationsRepository.deactivate(id);
-    if (!station) throw new NotFoundException(STATION_NOT_FOUND);
+    if (!station) throw stationNotFound();
 
     await this.cache.invalidate(STATIONS_CACHE);
     return station;
@@ -161,7 +218,13 @@ export class StationsService {
       MIN_DISTANCE_BETWEEN_STATIONS,
       excludeId,
     );
-    if (nearby) throw new ConflictException(STATION_TOO_CLOSE);
+    if (nearby) {
+      throw fuelException(
+        ConflictException,
+        FuelErrorCode.CONFLICT,
+        STATION_TOO_CLOSE,
+      );
+    }
   }
 }
 

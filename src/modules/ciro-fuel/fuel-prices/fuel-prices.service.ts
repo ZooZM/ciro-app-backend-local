@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { FuelErrorCode, fuelException } from '../fuel-error-codes';
 import { FuelPricesRepository } from './fuel-prices.repository';
 import { FuelPrices } from './schemas/fuel-prices.schema';
 import { UpdateFuelPricesDto } from './dto/update-fuel-prices.dto';
@@ -58,7 +59,11 @@ export class FuelPricesService {
    */
   private assertAvailable(fuelPrices: FuelPrices | null): FuelPrices {
     if (!fuelPrices) {
-      throw new ServiceUnavailableException(FUEL_PRICES_UNAVAILABLE);
+      throw fuelException(
+        ServiceUnavailableException,
+        FuelErrorCode.PRICES_UNAVAILABLE,
+        FUEL_PRICES_UNAVAILABLE,
+      );
     }
     return fuelPrices;
   }

@@ -45,6 +45,7 @@ export class StationsController {
     return mapPage(page, (station) => StationMapper.toResponseDto(station));
   }
 
+  @UseGuards(JwtAuthGuard)
   @Get(':id')
   async findOne(@Param('id', ParseObjectIdPipe) id: string) {
     const station = await this.stationsService.findById(id);

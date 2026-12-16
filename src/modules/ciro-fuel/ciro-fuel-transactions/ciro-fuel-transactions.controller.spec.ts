@@ -13,9 +13,9 @@ describe('CiroFuelTransactionsController', () => {
   const service = {
     create: jest.fn(),
     findById: jest.fn(),
+    findDetailByIdFor: jest.fn(),
     findPageByOwnerId: jest.fn(),
     findPageByDriverId: jest.fn(),
-    findByIdFor: jest.fn(),
   };
   const userId = '507f1f77bcf86cd799439014';
   const req = { user: { userId } };
@@ -59,13 +59,16 @@ describe('CiroFuelTransactionsController', () => {
     expect(controller).toBeDefined();
   });
 
-  it('gets a transaction the caller is part of', async () => {
-    service.findByIdFor.mockResolvedValue(transaction);
+  it('gets the detail of a transaction the caller is part of (B-16)', async () => {
+    service.findDetailByIdFor.mockResolvedValue(transaction);
 
     await expect(controller.findById(req, transaction._id)).resolves.toEqual(
-      CiroFuelTransactionMapper.toResponseDto(transaction),
+      CiroFuelTransactionMapper.toDetailResponseDto(transaction),
     );
-    expect(service.findByIdFor).toHaveBeenCalledWith(transaction._id, userId);
+    expect(service.findDetailByIdFor).toHaveBeenCalledWith(
+      transaction._id,
+      userId,
+    );
   });
 
   describe('lists', () => {

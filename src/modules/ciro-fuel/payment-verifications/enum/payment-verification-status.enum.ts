@@ -8,4 +8,5 @@ export enum PaymentVerificationStatus {
   ACCEPTED = 'accepted',
   REJECTED = 'rejected',
   EXPIRED = 'expired',
+  CANCELED = 'canceled',
 }

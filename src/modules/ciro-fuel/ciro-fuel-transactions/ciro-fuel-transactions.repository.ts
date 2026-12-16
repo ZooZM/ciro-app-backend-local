@@ -99,6 +99,29 @@ export class CiroFuelTransactionsRepository {
       .exec();
   }
 
+  /** B-16: the car, driver, station and session filled in. */
+  findDetailById(id: string): Promise<CiroFuelTransaction | null> {
+    return this.ciroFuelTransactionsModel
+      .findById(id)
+      .populate('car')
+      .populate('driver', 'name avatarUrl username')
+      .populate('station', 'name address')
+      .populate('paymentVerification')
+      .lean<CiroFuelTransaction>()
+      .exec();
+  }
+
+  findByPaymentVerification(
+    paymentVerificationId: string,
+  ): Promise<CiroFuelTransactionLean | null> {
+    return this.ciroFuelTransactionsModel
+      .findOne({
+        paymentVerification: new Types.ObjectId(paymentVerificationId),
+      })
+      .lean<CiroFuelTransactionLean>()
+      .exec();
+  }
+
   /** Index: `{ owner: 1, createdAt: -1, _id: -1 }`. */
   findPageByOwnerId(
     ownerId: string,

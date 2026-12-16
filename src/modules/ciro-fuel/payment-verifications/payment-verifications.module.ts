@@ -14,6 +14,7 @@ import { PV_MAINTENANCE_QUEUE } from './consts/payment-verification.constants';
 import { CarsModule } from '../cars/cars.module';
 import { FuelPricesModule } from '../fuel-prices/fuel-prices.module';
 import { StationsModule } from '../stations/stations.module';
+import { WalletModule } from '../../wallet/wallet.module';
 import { CiroFuelTransactionsModule } from '../ciro-fuel-transactions/ciro-fuel-transactions.module';
 import { NotificationsModule } from '../../notifications/notifications.module';
 
@@ -27,6 +28,7 @@ import { NotificationsModule } from '../../notifications/notifications.module';
     StationsModule,
     FuelPricesModule,
     CiroFuelTransactionsModule,
+    WalletModule,
     // Manual verification pushes (PushService.sendToUser).
     NotificationsModule,
   ],

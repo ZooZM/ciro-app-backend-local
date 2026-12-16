@@ -1,5 +1,6 @@
 import { FuelTypes } from '../../fuel-prices/enum/fuel-types-enum';
 import { VehicleCategory } from '../enum/vehicle-category.enum';
+import { OwnershipCategory } from '../enum/ownership-category.enum';
 
 export interface PopulatedUserResponseDto {
   id: string;
@@ -17,6 +18,7 @@ export interface CarSummaryResponseDto {
   fuelType?: FuelTypes;
   lifeTimeKilometers?: number;
   tankCapacity?: number;
+  ownershipCategory?: OwnershipCategory;
   image?: string;
   isActive?: boolean;
 }
@@ -30,6 +32,7 @@ export interface CarResponseDto {
   fuelType: FuelTypes;
   lifeTimeKilometers: number;
   tankCapacity: number;
+  ownershipCategory: OwnershipCategory;
   image: string;
   isActive: boolean;
   driverIds: string[];
@@ -59,6 +62,7 @@ export interface PopulatedCarResponseDto {
   fuelType: FuelTypes;
   lifeTimeKilometers: number;
   tankCapacity: number;
+  ownershipCategory: OwnershipCategory;
   image: string;
   isActive: boolean;
   drivers: PopulatedUserResponseDto[];

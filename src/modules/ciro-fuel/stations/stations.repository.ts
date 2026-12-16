@@ -45,6 +45,20 @@ export class StationsRepository extends BaseRepository<StationDocument> {
       .exec();
   }
 
+  /** Every station within [radius] radians (any active state), unordered. */
+  async findWithin(
+    lng: number,
+    lat: number,
+    radius: number,
+  ): Promise<StationLean[]> {
+    return this.stationsModel
+      .find({
+        location: { $geoWithin: { $centerSphere: [[lng, lat], radius] } },
+      })
+      .lean<StationLean[]>()
+      .exec();
+  }
+
   /** Any station (active or not) within the radius, except `excludeId`. */
   async existsNear(
     lng: number,

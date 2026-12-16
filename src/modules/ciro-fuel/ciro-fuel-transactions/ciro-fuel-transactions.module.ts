@@ -24,11 +24,18 @@ import {
   PaymentVerification,
   PaymentVerificationSchema,
 } from '../payment-verifications/schemas/payment-verification.schema';
+import { FuelNotificationsService } from './fuel-notifications.service';
+import { NotificationsModule } from '../../notifications/notifications.module';
+import { UsersModule } from '../../users/users.module';
+import { CarsModule } from '../cars/cars.module';
 
 @Module({
   imports: [
     TransactionsModule,
     WalletModule,
+    NotificationsModule,
+    UsersModule,
+    CarsModule,
     BullModule.registerQueue({ name: CIRO_FUEL_PAYMENT_QUEUE }),
     // PaymentVerification is registered directly, read-only, for the sweep
     // that finds accepted verifications without a transaction.
@@ -46,6 +53,7 @@ import {
     CiroFuelPaymentWalletService,
     CiroFuelPaymentsService,
     CiroFuelPaymentsProcessor,
+    FuelNotificationsService,
     ciroFuelTransferProvider,
     {
       provide: CIRO_FUEL_PAYMENT_CONFIG,
@@ -53,6 +61,6 @@ import {
       useFactory: readPaymentConfig,
     },
   ],
-  exports: [CiroFuelTransactionsService],
+  exports: [CiroFuelTransactionsService, FuelNotificationsService],
 })
 export class CiroFuelTransactionsModule {}

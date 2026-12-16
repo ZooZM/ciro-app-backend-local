@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
 import {
   DriverInvitation,
   DriverInvitationDocument,
   DriverInvitationLean,
+  LEGACY_INVITATION_INDEXES,
 } from './schemas/driver-invitation.schema';
 import {
   DriverInvitationBatch,
@@ -42,7 +43,9 @@ function partyFilter(
  * one-pending-invitation index; the service maps it to 409.
  */
 @Injectable()
-export class DriverInvitationsRepository {
+export class DriverInvitationsRepository implements OnModuleInit {
+  private readonly logger = new Logger(DriverInvitationsRepository.name);
+
   constructor(
     @InjectModel(DriverInvitation.name)
     private readonly driverInvitationsModel: Model<DriverInvitationDocument>,
@@ -54,6 +57,54 @@ export class DriverInvitationsRepository {
     private readonly ownerDriversModel: Model<OwnerDriversDocument>,
     @InjectConnection() private readonly connection: Connection,
   ) {}
+
+  /**
+   * B-08: the old `{owner, driver, car}` unique index covers every status, so
+   * it would block a re-invite after a rejection. Drop it, and the earlier
+   * name of the partial index, so the schema's `one_pending_invitation`
+   * can be built.
+   */
+  async onModuleInit(): Promise<void> {
+    for (const name of LEGACY_INVITATION_INDEXES) {
+      try {
+        await this.driverInvitationsModel.collection.dropIndex(name);
+        this.logger.log(`Dropped legacy index ${name}`);
+      } catch (error) {
+        const code = (error as { code?: number }).code;
+        // 27 IndexNotFound, 26 NamespaceNotFound: nothing to drop.
+        if (code !== 27 && code !== 26) {
+          this.logger.warn(`Could not drop legacy index: ${String(error)}`);
+        }
+      }
+    }
+    try {
+      await this.driverInvitationsModel.createIndexes();
+    } catch (error) {
+      this.logger.warn(`Could not create invitation indexes: ${String(error)}`);
+    }
+  }
+
+  /** B-06: invitations sent to [driverId], with the owner and the car. */
+  async findReceived(driverId: string): Promise<DriverInvitationLean[]> {
+    return this.driverInvitationsModel
+      .find({ driver: new Types.ObjectId(driverId) })
+      .sort({ createdAt: -1, _id: -1 })
+      .populate('owner', 'name avatarUrl username')
+      .populate('car')
+      .lean<DriverInvitationLean[]>()
+      .exec();
+  }
+
+  /** B-06: invitations [ownerId] sent, with the driver and the car. */
+  async findSent(ownerId: string): Promise<DriverInvitationLean[]> {
+    return this.driverInvitationsModel
+      .find({ owner: new Types.ObjectId(ownerId) })
+      .sort({ createdAt: -1, _id: -1 })
+      .populate('driver', 'name avatarUrl username')
+      .populate('car')
+      .lean<DriverInvitationLean[]>()
+      .exec();
+  }
 
   /** See `common/run-in-transaction.ts`: `fn` writes only through `session`. */
   runInTransaction<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {

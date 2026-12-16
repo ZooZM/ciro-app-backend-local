@@ -1,5 +1,13 @@
 import { Type } from 'class-transformer';
-import { IsEnum, IsNumber, IsOptional, Max, Min } from 'class-validator';
+import {
+  IsEnum,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { FuelTypes } from '../../fuel-prices/enum/fuel-types-enum';
 
 /**
@@ -32,4 +40,10 @@ export class CreatePumpReadingDto {
   @Min(0.01)
   @Max(100000)
   totalAmount?: number;
+
+  // B-01: the raw OCR text, kept for audit.
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  ocrRaw?: string;
 }

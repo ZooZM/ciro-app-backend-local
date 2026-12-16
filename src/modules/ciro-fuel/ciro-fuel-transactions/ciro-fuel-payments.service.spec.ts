@@ -8,6 +8,7 @@ import {
   InsufficientFuelWalletBalanceException,
 } from './ciro-fuel-payment-wallet.service';
 import { CIRO_FUEL_TRANSFER_PROVIDER } from './payment-transfer.provider';
+import { FuelNotificationsService } from './fuel-notifications.service';
 import {
   CIRO_FUEL_PAYMENT_CONFIG,
   DEFAULT_PAYMENT_CONFIG,
@@ -42,6 +43,10 @@ describe('CiroFuelPaymentsService', () => {
     releaseActiveHold: jest.fn(),
   };
   const transferProvider = { transfer: jest.fn() };
+  const notifications = {
+    paymentCompleted: jest.fn(),
+    paymentFailed: jest.fn(),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -50,6 +55,8 @@ describe('CiroFuelPaymentsService', () => {
     repository.markPaymentCompleted.mockResolvedValue(transaction);
     repository.markPaymentFailed.mockResolvedValue(transaction);
     repository.returnPaymentToPending.mockResolvedValue(transaction);
+    notifications.paymentCompleted.mockResolvedValue(undefined);
+    notifications.paymentFailed.mockResolvedValue(undefined);
     paymentWallet.reservePayment.mockResolvedValue({ attempt: 1 });
     paymentWallet.settlePayment.mockResolvedValue(undefined);
     paymentWallet.releasePayment.mockResolvedValue(undefined);
@@ -66,6 +73,7 @@ describe('CiroFuelPaymentsService', () => {
           useValue: repository,
         },
         { provide: CiroFuelPaymentWalletService, useValue: paymentWallet },
+        { provide: FuelNotificationsService, useValue: notifications },
         {
           provide: CIRO_FUEL_TRANSFER_PROVIDER,
           useValue: transferProvider,
@@ -116,6 +124,8 @@ describe('CiroFuelPaymentsService', () => {
       transactionId,
       attempt,
     );
+    expect(notifications.paymentCompleted).toHaveBeenCalledWith(transaction);
+    expect(notifications.paymentFailed).not.toHaveBeenCalled();
   });
 
   it('does nothing when the transaction cannot be claimed', async () => {
@@ -162,6 +172,17 @@ describe('CiroFuelPaymentsService', () => {
     );
     expect(repository.returnPaymentToPending).not.toHaveBeenCalled();
     expect(transferProvider.transfer).not.toHaveBeenCalled();
+    expect(notifications.paymentFailed).toHaveBeenCalledWith(transaction);
+    expect(notifications.paymentCompleted).not.toHaveBeenCalled();
+  });
+
+  it('does not push when a retry is queued after a transfer failure', async () => {
+    transferProvider.transfer.mockRejectedValue(new Error('boom'));
+    await expect(
+      service.processPendingTransaction(transactionId),
+    ).rejects.toThrow('boom');
+    expect(notifications.paymentFailed).not.toHaveBeenCalled();
+    expect(notifications.paymentCompleted).not.toHaveBeenCalled();
   });
 
   it('fails with the reason of any other ledger rejection', async () => {

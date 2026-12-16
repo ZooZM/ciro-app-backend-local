@@ -2,7 +2,6 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import {
-  NO_STATION_NEARBY,
   STATION_ALREADY_EXISTS,
   STATION_NOT_FOUND,
   STATION_TOO_CLOSE,
@@ -21,6 +20,7 @@ describe('StationsService', () => {
     findPage: jest.Mock;
     findLeanById: jest.Mock;
     findNearestActive: jest.Mock;
+    findWithin: jest.Mock;
     update: jest.Mock;
     deactivate: jest.Mock;
   };
@@ -46,6 +46,7 @@ describe('StationsService', () => {
       findPage: jest.fn(),
       findLeanById: jest.fn().mockResolvedValue(station),
       findNearestActive: jest.fn().mockResolvedValue(station),
+      findWithin: jest.fn().mockResolvedValue([]),
       update: jest.fn().mockResolvedValue(station),
       deactivate: jest.fn().mockResolvedValue(station),
     };
@@ -65,7 +66,6 @@ describe('StationsService', () => {
         { provide: CiroFuelCacheService, useValue: cache },
       ],
     }).compile();
-
     service = module.get<StationsService>(StationsService);
   });
 
@@ -159,23 +159,77 @@ describe('StationsService', () => {
     expect(cache.getOrLoad).not.toHaveBeenCalled();
   });
 
-  describe('findNearbyStation', () => {
-    it('returns the nearest active station within 10 meters', async () => {
-      await expect(service.findNearbyStation(46.7, 24.7)).resolves.toBe(
-        station,
-      );
-      expect(stationsRepository.findNearestActive).toHaveBeenCalledWith(
-        46.7,
-        24.7,
-        10,
+  describe('findNearbyStation (B-10)', () => {
+    // 1 degree of latitude is about 111 km, so 0.0003 deg is about 33 m.
+    const here = { lng: 46.6753, lat: 24.7136 };
+    const near = (stationId: string, dLat: number, isActive: boolean) => ({
+      _id: stationId,
+      isActive,
+      location: { type: 'Point', coordinates: [here.lng, here.lat + dLat] },
+    });
+
+    const codeOf = async (p: Promise<unknown>) => {
+      try {
+        await p;
+      } catch (e) {
+        return (e as { getResponse: () => { error?: string } }).getResponse()
+          .error;
+      }
+    };
+
+    beforeEach(() => {
+      delete process.env.CIRO_FUEL_STATION_RADIUS_M;
+    });
+
+    it('picks the nearest active station, even when an inactive one is nearer', async () => {
+      stationsRepository.findWithin.mockResolvedValue([
+        near('inactive-near', 0.00005, false),
+        near('active-far', 0.0003, true),
+        near('active-nearer', 0.0001, true),
+      ]);
+      const found = await service.findNearbyStation(here.lng, here.lat);
+      expect(String(found._id)).toBe('active-nearer');
+    });
+
+    it('uses a 75 m radius by default and CIRO_FUEL_STATION_RADIUS_M when set', async () => {
+      await codeOf(service.findNearbyStation(here.lng, here.lat));
+      const radiusRad = stationsRepository.findWithin.mock
+        .calls[0][2] as number;
+      expect(radiusRad * 6378100).toBeCloseTo(75, 3);
+
+      process.env.CIRO_FUEL_STATION_RADIUS_M = '120';
+      await codeOf(service.findNearbyStation(here.lng, here.lat));
+      expect(
+        (stationsRepository.findWithin.mock.calls[1][2] as number) * 6378100,
+      ).toBeCloseTo(120, 3);
+    });
+
+    it('ignores stations the radius query returns beyond the radius', async () => {
+      stationsRepository.findWithin.mockResolvedValue([
+        near('far', 0.001, true),
+      ]);
+      await expect(
+        service.findNearbyStation(here.lng, here.lat),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('none within the radius is 404 FUEL_NO_STATION_NEARBY', async () => {
+      const p = service.findNearbyStation(here.lng, here.lat);
+      await expect(p).rejects.toBeInstanceOf(NotFoundException);
+      expect(await codeOf(service.findNearbyStation(here.lng, here.lat))).toBe(
+        'FUEL_NO_STATION_NEARBY',
       );
     });
 
-    it('throws 404 when no active station is near', async () => {
-      stationsRepository.findNearestActive.mockResolvedValue(null);
-
-      await expect(service.findNearbyStation(46.7, 24.7)).rejects.toThrow(
-        new NotFoundException(NO_STATION_NEARBY),
+    it('only inactive stations within the radius is 409 FUEL_STATION_INACTIVE', async () => {
+      stationsRepository.findWithin.mockResolvedValue([
+        near('i', 0.0001, false),
+      ]);
+      await expect(
+        service.findNearbyStation(here.lng, here.lat),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(await codeOf(service.findNearbyStation(here.lng, here.lat))).toBe(
+        'FUEL_STATION_INACTIVE',
       );
     });
   });

@@ -25,6 +25,7 @@ import { UsersService } from '../../users/users.service';
 import { CarsService } from '../cars/cars.service';
 import { normalizeId, toIdString } from '../mapper.utils';
 import { isDuplicateKeyError } from '../../wallet/ledger.errors';
+import { FuelErrorCode, fuelException } from '../fuel-error-codes';
 import {
   ACCEPT_CONFLICT_RETRY,
   CANNOT_INVITE_SELF,
@@ -59,11 +60,14 @@ class AcceptAborted extends Error {
 
 /** 409 whose body lists the driver ids at fault in `data.driverIds`. */
 function driversConflict(message: string, driverIds: string[]) {
-  return new ConflictException({
+  return fuelException(
+    ConflictException,
+    FuelErrorCode.INVITE_EXISTS,
     message,
-    error: 'Conflict',
-    data: { driverIds },
-  });
+    {
+      data: { driverIds },
+    },
+  );
 }
 
 @Injectable()
@@ -85,6 +89,16 @@ export class DriverInvitationsService {
       [createDriverInvitationDto.driver],
     );
     return invitations[0];
+  }
+
+  /** B-06: invitations sent to the user, with the owner and the car. */
+  findReceived(userId: string): Promise<DriverInvitationLean[]> {
+    return this.driverInvitationsRepository.findReceived(userId);
+  }
+
+  /** B-06: invitations the user sent, with the driver and the car. */
+  findSent(userId: string): Promise<DriverInvitationLean[]> {
+    return this.driverInvitationsRepository.findSent(userId);
   }
 
   /**
@@ -129,7 +143,11 @@ export class DriverInvitationsService {
       toIdString(invitation.owner) !== userId &&
       toIdString(invitation.driver) !== userId
     ) {
-      throw new NotFoundException(INVITATION_NOT_FOUND);
+      throw fuelException(
+        NotFoundException,
+        FuelErrorCode.NOT_FOUND,
+        INVITATION_NOT_FOUND,
+      );
     }
 
     return invitation;
@@ -200,12 +218,24 @@ export class DriverInvitationsService {
         // The transaction rolled back; the invitation can never succeed.
         await this.driverInvitationsRepository.markExpired(id);
         throw error.reason === 'stale'
-          ? new ConflictException(STALE_INVITATION)
-          : new GoneException(INVITATION_EXPIRED);
+          ? fuelException(
+              ConflictException,
+              FuelErrorCode.CONFLICT,
+              STALE_INVITATION,
+            )
+          : fuelException(
+              GoneException,
+              FuelErrorCode.INVITE_EXPIRED,
+              INVITATION_EXPIRED,
+            );
       }
       // A concurrent first insert of the owner's driver list.
       if (isDuplicateKeyError(error)) {
-        throw new ConflictException(ACCEPT_CONFLICT_RETRY);
+        throw fuelException(
+          ConflictException,
+          FuelErrorCode.CONFLICT,
+          ACCEPT_CONFLICT_RETRY,
+        );
       }
       throw error;
     }
@@ -267,7 +297,11 @@ export class DriverInvitationsService {
     const invitation = await this.driverInvitationsRepository.findById(id);
 
     if (!invitation) {
-      throw new NotFoundException(INVITATION_NOT_FOUND);
+      throw fuelException(
+        NotFoundException,
+        FuelErrorCode.NOT_FOUND,
+        INVITATION_NOT_FOUND,
+      );
     }
 
     return invitation;
@@ -277,7 +311,11 @@ export class DriverInvitationsService {
     const invitation = await this.driverInvitationsRepository.delete(id);
 
     if (!invitation) {
-      throw new NotFoundException(INVITATION_NOT_FOUND);
+      throw fuelException(
+        NotFoundException,
+        FuelErrorCode.NOT_FOUND,
+        INVITATION_NOT_FOUND,
+      );
     }
 
     return invitation;
@@ -295,13 +333,25 @@ export class DriverInvitationsService {
     const single = driverIds.length === 1;
 
     if (new Set(driverIds).size !== driverIds.length) {
-      throw new BadRequestException(DUPLICATE_DRIVERS);
+      throw fuelException(
+        BadRequestException,
+        FuelErrorCode.INVITE_INVALID,
+        DUPLICATE_DRIVERS,
+      );
     }
     if (driverIds.includes(owner)) {
-      throw new BadRequestException(CANNOT_INVITE_SELF);
+      throw fuelException(
+        BadRequestException,
+        FuelErrorCode.INVITE_INVALID,
+        CANNOT_INVITE_SELF,
+      );
     }
     if (maxAccepted !== undefined && maxAccepted > driverIds.length) {
-      throw new BadRequestException(MAX_ACCEPTED_TOO_HIGH);
+      throw fuelException(
+        BadRequestException,
+        FuelErrorCode.INVITE_INVALID,
+        MAX_ACCEPTED_TOO_HIGH,
+      );
     }
 
     await this.assertDriversExist(driverIds);
@@ -309,7 +359,11 @@ export class DriverInvitationsService {
     const car = await this.carsService.findById(carId);
 
     if (toIdString(car.owner) !== owner) {
-      throw new ForbiddenException(ONLY_MAIN_OWNER_CAN_INVITE);
+      throw fuelException(
+        ForbiddenException,
+        FuelErrorCode.NOT_CAR_OWNER,
+        ONLY_MAIN_OWNER_CAN_INVITE,
+      );
     }
 
     const onCar = new Set((car.drivers ?? []).map(toIdString));
@@ -358,7 +412,9 @@ export class DriverInvitationsService {
     } catch (error) {
       // Lost a race with a concurrent invite: one-pending-invitation index.
       if (isDuplicateKeyError(error)) {
-        throw new ConflictException(
+        throw fuelException(
+          ConflictException,
+          FuelErrorCode.INVITE_EXISTS,
           single ? INVITATION_ALREADY_PENDING : INVITATIONS_ALREADY_PENDING,
         );
       }
@@ -373,11 +429,12 @@ export class DriverInvitationsService {
     const missing = driverIds.filter((_, index) => !results[index]);
 
     if (missing.length > 0) {
-      throw new NotFoundException({
-        message: driverIds.length === 1 ? DRIVER_NOT_FOUND : DRIVERS_NOT_FOUND,
-        error: 'Not Found',
-        data: { driverIds: missing },
-      });
+      throw fuelException(
+        NotFoundException,
+        FuelErrorCode.NOT_FOUND,
+        driverIds.length === 1 ? DRIVER_NOT_FOUND : DRIVERS_NOT_FOUND,
+        { data: { driverIds: missing } },
+      );
     }
   }
 
@@ -394,14 +451,24 @@ export class DriverInvitationsService {
     const invitation = await this.driverInvitationsRepository.findById(id);
 
     if (!invitation || toIdString(invitation[party]) !== normalizeId(userId)) {
-      throw new NotFoundException(INVITATION_NOT_FOUND);
+      throw fuelException(
+        NotFoundException,
+        FuelErrorCode.NOT_FOUND,
+        INVITATION_NOT_FOUND,
+      );
     }
 
     if (invitation.status === DriverInvitationStatus.EXPIRED) {
-      throw new GoneException(INVITATION_EXPIRED);
+      throw fuelException(
+        GoneException,
+        FuelErrorCode.INVITE_EXPIRED,
+        INVITATION_EXPIRED,
+      );
     }
 
-    throw new ConflictException(
+    throw fuelException(
+      ConflictException,
+      FuelErrorCode.CONFLICT,
       `Driver invitation already ${invitation.status}`,
     );
   }

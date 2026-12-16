@@ -44,6 +44,16 @@ export class DriverInvitation {
 export const DriverInvitationSchema =
   SchemaFactory.createForClass(DriverInvitation);
 
+/**
+ * Old invitation indexes, dropped at startup: the any-status unique index,
+ * and the first name of the partial index below (same keys, so it would
+ * block building `one_pending_invitation`).
+ */
+export const LEGACY_INVITATION_INDEXES = [
+  'owner_1_driver_1_car_1',
+  'owner_driver_car_sent_unique',
+];
+
 // At most one unanswered invitation per (owner, driver, car). Answered ones
 // are history, so the same driver can be invited again after a rejection.
 DriverInvitationSchema.index(

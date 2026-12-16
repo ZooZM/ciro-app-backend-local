@@ -12,10 +12,17 @@ import { Car, CarLean } from './schemas/car.schema';
 import { AdminUpdateCarDto } from './dto/admin-update-car.dto';
 import { CarOwnershipsService } from '../car-ownerships/car-ownerships.service';
 import { CarModelImagesService } from '../car-model-images/car-model-images.service';
+import { OwnerDriversService } from '../owner-drivers/owner-drivers.service';
 import { toIdString } from '../mapper.utils';
 import { CursorQuery, Page } from '../common/pagination';
 import { rethrowDuplicateKey } from '../common/errors';
 import { isDuplicateKeyError } from '../../wallet/ledger.errors';
+import {
+  FuelErrorCode,
+  fuelException,
+  type FuelErrorCodeValue,
+} from '../fuel-error-codes';
+import { CIRO_FUEL_PAYMENT_VERIFICATION_SESSION_TTL_MS } from '../payment-verifications/consts/payment-verification.constants';
 import {
   CAR_ALREADY_EXISTS,
   CAR_NOT_FOUND,
@@ -28,21 +35,52 @@ import {
 
 export { CAR_NOT_FOUND, DRIVER_NOT_ON_CAR, ONLY_MAIN_OWNER };
 
-/** Unique car fields and the 409 message for each. */
-const UNIQUE_FIELD_MESSAGES: [field: string, message: string][] = [
-  ['licensePlate', LICENSE_PLATE_TAKEN],
-  ['nfcId', NFC_ID_TAKEN],
-  ['gpsId', GPS_ID_TAKEN],
+const OWNER_NOT_FOUND = 'Owner not found';
+
+/** Unique car fields, the 409 message and the fuel error code for each. */
+const UNIQUE_FIELD_ERRORS: [
+  field: string,
+  message: string,
+  code: FuelErrorCodeValue,
+][] = [
+  ['plateKey', LICENSE_PLATE_TAKEN, FuelErrorCode.PLATE_TAKEN],
+  ['licensePlate', LICENSE_PLATE_TAKEN, FuelErrorCode.PLATE_TAKEN],
+  ['nfcId', NFC_ID_TAKEN, FuelErrorCode.DEVICE_TAKEN],
+  ['gpsId', GPS_ID_TAKEN, FuelErrorCode.DEVICE_TAKEN],
 ];
 
 /** A duplicate-key error becomes a 409 naming the field; others rethrow. */
 function rethrowCarConflict(error: unknown): never {
-  for (const [field, message] of UNIQUE_FIELD_MESSAGES) {
+  for (const [field, message, code] of UNIQUE_FIELD_ERRORS) {
     if (isDuplicateKeyError(error, field)) {
-      throw new ConflictException(message);
+      throw fuelException(ConflictException, code, message);
     }
   }
   rethrowDuplicateKey(error, CAR_ALREADY_EXISTS);
+}
+
+function carNotFound() {
+  return fuelException(
+    NotFoundException,
+    FuelErrorCode.CAR_NOT_FOUND,
+    CAR_NOT_FOUND,
+  );
+}
+
+function onlyMainOwner() {
+  return fuelException(
+    ForbiddenException,
+    FuelErrorCode.NOT_CAR_OWNER,
+    ONLY_MAIN_OWNER,
+  );
+}
+
+function ownerNotFound() {
+  return fuelException(
+    NotFoundException,
+    FuelErrorCode.NOT_FOUND,
+    OWNER_NOT_FOUND,
+  );
 }
 
 @Injectable()
@@ -52,6 +90,7 @@ export class CarsService {
     private readonly usersService: UsersService,
     private readonly carOwnershipsService: CarOwnershipsService,
     private readonly carModelImagesService: CarModelImagesService,
+    private readonly ownerDriversService: OwnerDriversService,
   ) {}
 
   /** The car gets its model's shared image, created for a new model. */
@@ -59,7 +98,7 @@ export class CarsService {
     const ownerExists = await this.usersService.exists(createCarDto.owner);
 
     if (!ownerExists) {
-      throw new NotFoundException('Owner not found');
+      throw ownerNotFound();
     }
 
     // Outside the transaction: a new model generates its image once.
@@ -104,7 +143,7 @@ export class CarsService {
     const ownerExists = await this.usersService.exists(ownerId);
 
     if (!ownerExists) {
-      throw new NotFoundException('Owner not found');
+      throw ownerNotFound();
     }
 
     return this.carsRepository.findPageByOwnerId(ownerId, query);
@@ -117,11 +156,19 @@ export class CarsService {
     return this.carsRepository.findPageByDriverId(driverId, query);
   }
 
+  /** B-05: active cars the user drives, with the owner populated. */
+  findDriving(userId: string): Promise<CarLean[]> {
+    return this.carsRepository.findDriving(userId);
+  }
+
+  /** Tag ids are compared trimmed and upper-case (B-10). */
   async findActiveByNfcId(id: string): Promise<CarLean> {
-    const car = await this.carsRepository.findActiveByNfcId(id);
+    const car = await this.carsRepository.findActiveByNfcId(
+      (id ?? '').trim().toUpperCase(),
+    );
 
     if (!car) {
-      throw new NotFoundException(CAR_NOT_FOUND);
+      throw carNotFound();
     }
 
     return car;
@@ -135,7 +182,7 @@ export class CarsService {
     const car = await this.findActiveByNfcId(nfcId);
 
     if (!(await this.canView(car, userId))) {
-      throw new NotFoundException(CAR_NOT_FOUND);
+      throw carNotFound();
     }
 
     return car;
@@ -145,18 +192,22 @@ export class CarsService {
     const car = await this.carsRepository.findById(id);
 
     if (!car) {
-      throw new NotFoundException(CAR_NOT_FOUND);
+      throw carNotFound();
     }
 
     return car;
+  }
+
+  async exists(id: string): Promise<boolean> {
+    return !!(await this.carsRepository.exists(id));
   }
 
   /** The main owner, a co-owner or a driver of the car; anyone else gets 404. */
   async findViewable(id: string, userId: string): Promise<CarLean> {
     const car = await this.findById(id);
 
-    if (!(await this.canView(car, userId))) {
-      throw new NotFoundException(CAR_NOT_FOUND);
+    if (car.deletedAt || !(await this.canView(car, userId))) {
+      throw carNotFound();
     }
 
     return car;
@@ -179,21 +230,25 @@ export class CarsService {
 
     // The car was transferred between the check and the write.
     if (!car) {
-      throw new ForbiddenException(ONLY_MAIN_OWNER);
+      throw onlyMainOwner();
     }
 
     return car;
   }
 
-  /** Deletes the car with its ownerships and open driver invitations. */
+  /**
+   * Soft-deletes the car (B-18) with its ownerships and open driver
+   * invitations. Refused while a fueling session is in progress.
+   */
   async removeOwned(id: string, userId: string): Promise<Car> {
     await this.assertMainOwner(id, userId);
+    await this.assertNoOpenSession(id);
 
     return this.carOwnershipsService.runInTransaction(async (session) => {
       const car = await this.carsRepository.removeOwned(id, userId, session);
 
       if (!car) {
-        throw new ForbiddenException(ONLY_MAIN_OWNER);
+        throw onlyMainOwner();
       }
 
       await this.carOwnershipsService.removeCarDependents(id, session);
@@ -202,6 +257,11 @@ export class CarsService {
     });
   }
 
+  /**
+   * B-07: the main owner removes a driver from one car. The driver stays on
+   * the owner's driver list only while they still drive another of the
+   * owner's cars.
+   */
   async removeDriver(
     id: string,
     userId: string,
@@ -212,7 +272,11 @@ export class CarsService {
     if (
       !(car.drivers ?? []).some((driver) => toIdString(driver) === driverId)
     ) {
-      throw new NotFoundException(DRIVER_NOT_ON_CAR);
+      throw fuelException(
+        NotFoundException,
+        FuelErrorCode.NOT_FOUND,
+        DRIVER_NOT_ON_CAR,
+      );
     }
 
     const updated = await this.carsRepository.removeDriver(
@@ -222,7 +286,21 @@ export class CarsService {
     );
 
     if (!updated) {
-      throw new ForbiddenException(ONLY_MAIN_OWNER);
+      throw onlyMainOwner();
+    }
+
+    const others = await this.carsRepository.countDrivenByOwner(
+      userId,
+      driverId,
+      id,
+    );
+    if (others === 0) {
+      try {
+        await this.ownerDriversService.removeDriver(userId, driverId);
+      } catch (error) {
+        // Not on the list (an older car): nothing to remove.
+        if (!(error instanceof NotFoundException)) throw error;
+      }
     }
 
     return updated;
@@ -247,19 +325,21 @@ export class CarsService {
     }
 
     if (!car) {
-      throw new NotFoundException(CAR_NOT_FOUND);
+      throw carNotFound();
     }
 
     return car;
   }
 
-  /** Deletes the car with its ownerships and open driver invitations. */
+  /** Soft-deletes the car with its ownerships and open driver invitations. */
   async adminRemove(id: string): Promise<Car> {
+    await this.assertNoOpenSession(id);
+
     return this.carOwnershipsService.runInTransaction(async (session) => {
       const car = await this.carsRepository.remove(id, session);
 
       if (!car) {
-        throw new NotFoundException(CAR_NOT_FOUND);
+        throw carNotFound();
       }
 
       await this.carOwnershipsService.removeCarDependents(id, session);
@@ -287,21 +367,39 @@ export class CarsService {
     return { ...changes, image };
   }
 
+  /** 409 while a session on the car is open and not idle past the TTL. */
+  private async assertNoOpenSession(id: string): Promise<void> {
+    const notIdleSince = new Date(
+      Date.now() - CIRO_FUEL_PAYMENT_VERIFICATION_SESSION_TTL_MS,
+    );
+    if (await this.carsRepository.hasOpenSession(id, notIdleSince)) {
+      throw fuelException(
+        ConflictException,
+        FuelErrorCode.CAR_SESSION_ACTIVE,
+        'The car has a fueling session in progress',
+      );
+    }
+  }
+
   // ----------------access----------------
 
   /** 404 for strangers (ids are not probeable), 403 for co-owners and drivers. */
   private async assertMainOwner(id: string, userId: string): Promise<CarLean> {
     const car = await this.findById(id);
 
+    if (car.deletedAt) {
+      throw carNotFound();
+    }
+
     if (toIdString(car.owner) === userId) {
       return car;
     }
 
     if (await this.canView(car, userId)) {
-      throw new ForbiddenException(ONLY_MAIN_OWNER);
+      throw onlyMainOwner();
     }
 
-    throw new NotFoundException(CAR_NOT_FOUND);
+    throw carNotFound();
   }
 
   private async canView(car: CarLean, userId: string): Promise<boolean> {

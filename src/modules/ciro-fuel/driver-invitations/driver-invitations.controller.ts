@@ -102,6 +102,21 @@ export class DriverInvitationsController {
     );
   }
 
+  // B-06: every invitation, populated. Declared before `:id`.
+  @Get('received')
+  async received(@Req() req: AuthedRequest) {
+    const list = await this.driverInvitationsService.findReceived(
+      req.user.userId,
+    );
+    return list.map((i) => DriverInvitationMapper.toPopulatedResponseDto(i));
+  }
+
+  @Get('sent')
+  async sent(@Req() req: AuthedRequest) {
+    const list = await this.driverInvitationsService.findSent(req.user.userId);
+    return list.map((i) => DriverInvitationMapper.toPopulatedResponseDto(i));
+  }
+
   @Get(':id')
   async findOne(
     @Req() req: AuthedRequest,
