@@ -1,6 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
-import { TransactionSchema } from 'src/modules/transactions/schema/transaction.schema';
+import { TransactionSchema } from '../../transactions/schema/transaction.schema';
 
 /** Reason a translation usage session ended (data-model.md §1.2). */
 export enum TranslationUsageEndReason {
