@@ -236,6 +236,20 @@ export class CarsService {
     return car;
   }
 
+  /** B-26: the main owner unpairs the car's tag. The car can't be fueled until a new one is paired. */
+  async unpairTag(id: string, userId: string): Promise<Car> {
+    await this.assertMainOwner(id, userId);
+
+    const car = await this.carsRepository.unpairTagOwned(id, userId);
+
+    // The car was transferred between the check and the write.
+    if (!car) {
+      throw onlyMainOwner();
+    }
+
+    return car;
+  }
+
   /**
    * Soft-deletes the car (B-18) with its ownerships and open driver
    * invitations. Refused while a fueling session is in progress.

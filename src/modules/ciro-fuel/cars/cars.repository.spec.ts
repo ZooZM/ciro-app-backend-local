@@ -59,7 +59,7 @@ describe('CarsRepository (B-18)', () => {
     expect(updateCall(1)[1]).not.toHaveProperty('plateKey');
   });
 
-  it('delete sets deletedAt and isActive false, and frees the plate', async () => {
+  it('delete sets deletedAt and isActive false, and frees the plate and the tag', async () => {
     await repo.remove(id);
     const [filter, update] = cars.findOneAndUpdate.mock.calls[0] as [
       Record<string, unknown>,
@@ -68,7 +68,18 @@ describe('CarsRepository (B-18)', () => {
     expect(filter).toEqual({ _id: new Types.ObjectId(id), deletedAt: null });
     expect(update.$set.deletedAt).toBeInstanceOf(Date);
     expect(update.$set.isActive).toBe(false);
-    expect(update.$unset).toEqual({ plateKey: 1 });
+    expect(update.$unset).toEqual({ plateKey: 1, nfcId: 1 });
+  });
+
+  it('unpairing unsets the tag on a live car of the owner (B-26)', async () => {
+    await repo.unpairTagOwned(id, ownerId);
+    expect(updateCall(0)[0]).toEqual({
+      _id: new Types.ObjectId(id),
+      owner: new Types.ObjectId(ownerId),
+      deletedAt: null,
+    });
+    // `$unset`, never `nfcId: null`: the sparse unique index counts null.
+    expect(updateCall(0)[1]).toEqual({ $unset: { nfcId: 1 } });
   });
 
   it('the owner delete matches on owner too', async () => {

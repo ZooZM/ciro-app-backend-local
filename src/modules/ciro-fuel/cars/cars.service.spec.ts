@@ -47,6 +47,7 @@ describe('CarsService', () => {
     adminUpdate: jest.Mock;
     findDriving: jest.Mock;
     countDrivenByOwner: jest.Mock;
+    unpairTagOwned: jest.Mock;
   };
   let usersService: { exists: jest.Mock };
   let ownerDriversService: { removeDriver: jest.Mock };
@@ -112,6 +113,7 @@ describe('CarsService', () => {
       adminUpdate: jest.fn(),
       findDriving: jest.fn(),
       countDrivenByOwner: jest.fn(),
+      unpairTagOwned: jest.fn(),
     };
     usersService = { exists: jest.fn() };
     ownerDriversService = { removeDriver: jest.fn().mockResolvedValue({}) };
@@ -757,6 +759,133 @@ describe('CarsService', () => {
       await expect(
         service.removeDriver(carId, ownerId, otherDriverId),
       ).resolves.toBeDefined();
+    });
+  });
+  describe('B-26 owner pairs the tag', () => {
+    const validate$ = (plain: Record<string, unknown>) =>
+      validate(plainToInstance(CreateCarDto, { ...createCarDto, ...plain }));
+
+    it('the create DTO accepts a car without a tag', async () => {
+      expect(await validate$({})).toHaveLength(0);
+    });
+
+    it('the create DTO trims and upper-cases the tag UID', async () => {
+      const dto = plainToInstance(CreateCarDto, {
+        ...createCarDto,
+        nfcId: '  04a2b3c4d5e6f7 ',
+      });
+      expect(await validate(dto)).toHaveLength(0);
+      expect(dto.nfcId).toBe('04A2B3C4D5E6F7');
+    });
+
+    it.each([
+      ['empty', ''],
+      ['a space inside', '04 A2'],
+      ['a character outside the pattern', '04A2#'],
+      ['more than 64 characters', 'A'.repeat(65)],
+      ['not a string', 1234],
+    ])('the create DTO rejects a tag with %s', async (_, nfcId) => {
+      const errors = await validate$({ nfcId });
+      expect(errors.map((e) => e.property)).toContain('nfcId');
+    });
+
+    it('a tag on another car is 409 FUEL_DEVICE_TAKEN on create', async () => {
+      usersService.exists.mockResolvedValue(true);
+      carsRepository.create.mockRejectedValue(
+        Object.assign(new Error('E11000'), {
+          code: 11000,
+          keyPattern: { nfcId: 1 },
+        }),
+      );
+
+      const err = await service
+        .create({ ...createCarDto, nfcId: '04A2B3C4D5E6F7' })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        error: 'FUEL_DEVICE_TAKEN',
+        message: NFC_ID_TAKEN,
+      });
+    });
+
+    it('a tag on another car is 409 FUEL_DEVICE_TAKEN on a user update', async () => {
+      carsRepository.findById.mockResolvedValue(car);
+      carsRepository.updateOwned.mockRejectedValue(
+        Object.assign(new Error('E11000'), {
+          code: 11000,
+          keyPattern: { nfcId: 1 },
+        }),
+      );
+
+      await expect(
+        service.updateOwned(carId, ownerId, { nfcId: '04A2B3C4D5E6F7' }),
+      ).rejects.toThrow(new ConflictException(NFC_ID_TAKEN));
+    });
+
+    it('the main owner pairs a tag through a user update, without an image lookup', async () => {
+      carsRepository.findById.mockResolvedValue(car);
+      carsRepository.updateOwned.mockResolvedValue(car);
+
+      await service.updateOwned(carId, ownerId, { nfcId: '04A2B3C4D5E6F7' });
+
+      expect(carModelImagesService.getImageFor).not.toHaveBeenCalled();
+      expect(carsRepository.updateOwned).toHaveBeenCalledWith(carId, ownerId, {
+        nfcId: '04A2B3C4D5E6F7',
+      });
+    });
+  });
+
+  describe('B-26 unpairTag', () => {
+    beforeEach(() => {
+      carsRepository.findById.mockResolvedValue(car);
+    });
+
+    it('unpairs the tag for the main owner', async () => {
+      carsRepository.unpairTagOwned.mockResolvedValue(car);
+
+      await expect(service.unpairTag(carId, ownerId)).resolves.toBe(car);
+      expect(carsRepository.unpairTagOwned).toHaveBeenCalledWith(
+        carId,
+        ownerId,
+      );
+    });
+
+    it('forbids a driver', async () => {
+      await expect(service.unpairTag(carId, driverId)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(carsRepository.unpairTagOwned).not.toHaveBeenCalled();
+    });
+
+    it('forbids a co-owner', async () => {
+      carOwnershipsService.hasOwnership.mockResolvedValue(true);
+
+      await expect(service.unpairTag(carId, strangerId)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(carsRepository.unpairTagOwned).not.toHaveBeenCalled();
+    });
+
+    it('hides the car from anyone else', async () => {
+      await expect(service.unpairTag(carId, strangerId)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('hides a deleted car', async () => {
+      carsRepository.findById.mockResolvedValue({ ...car, deletedAt: now });
+
+      await expect(service.unpairTag(carId, ownerId)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('is 403 when the car was transferred between the check and the write', async () => {
+      carsRepository.unpairTagOwned.mockResolvedValue(null);
+
+      await expect(service.unpairTag(carId, ownerId)).rejects.toThrow(
+        ForbiddenException,
+      );
     });
   });
 });

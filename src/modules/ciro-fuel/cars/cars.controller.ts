@@ -151,6 +151,16 @@ export class CarsController {
     return CarMapper.toResponseDto(car);
   }
 
+  /** B-26: unpair the car's NFC tag (main owner only). */
+  @Delete(':id/tag')
+  async unpairTag(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseObjectIdPipe) id: string,
+  ) {
+    const car = await this.carsService.unpairTag(id, req.user.userId);
+    return CarMapper.toResponseDto(car);
+  }
+
   @Delete(':id/drivers/:driverId')
   async removeDriver(
     @Req() req: AuthedRequest,

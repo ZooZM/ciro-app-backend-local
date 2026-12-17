@@ -1,6 +1,10 @@
-FROM node:20-alpine AS builder
+# Debian (glibc), not Alpine (musl): @livekit/rtc-ffi-bindings ships native
+# binaries for linux-*-gnu only, so the app cannot start on Alpine.
+FROM node:20-bookworm-slim AS builder
 
-RUN apk add --no-cache python3 make g++
+RUN apt-get update && \
+    apt-get install -y python3 make g++ && \
+    rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
@@ -12,9 +16,9 @@ COPY . .
 
 RUN npm run build
 
-FROM node:20-alpine AS runner
-
-RUN apk add --no-cache python3 make g++
+# Clean production install: the builder's node_modules is overwritten by the
+# host's (macOS) node_modules during `COPY . .` above.
+FROM node:20-bookworm-slim AS dependencies
 
 WORKDIR /app
 
@@ -22,13 +26,21 @@ COPY package*.json ./
 
 RUN npm ci --omit=dev && npm cache clean --force
 
-COPY --from=builder /app/dist ./dist
+FROM node:20-bookworm-slim AS runner
 
-RUN mkdir -p uploads
+RUN apt-get update && \
+    apt-get install -y wget && \
+    rm -rf /var/lib/apt/lists/*
 
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
-RUN chown -R appuser:appgroup /app
-USER appuser
+WORKDIR /app
+
+COPY --chown=node:node package*.json ./
+COPY --chown=node:node --from=dependencies /app/node_modules ./node_modules
+COPY --chown=node:node --from=builder /app/dist ./dist
+
+# The app writes to both at runtime (payment verifications go to private-uploads).
+RUN mkdir -p uploads private-uploads && chown node:node uploads private-uploads
+USER node
 
 EXPOSE 3000
 

@@ -157,7 +157,24 @@ export class CarsRepository {
     return !!open;
   }
 
-  /** Soft delete: hidden from lists, plate released, history kept (B-18). */
+  /**
+   * B-26: unpairs the car's tag. `$unset`, not `null`: the unique sparse
+   * index on `nfcId` would count a stored null as a value.
+   * Matches on owner too, so a concurrent transfer cannot be overwritten.
+   */
+  async unpairTagOwned(id: string, ownerId: string): Promise<Car | null> {
+    return this.carsModel.findOneAndUpdate(
+      {
+        _id: new Types.ObjectId(id),
+        owner: new Types.ObjectId(ownerId),
+        deletedAt: null,
+      },
+      { $unset: { nfcId: 1 } },
+      { returnDocument: 'after' },
+    );
+  }
+
+  /** Soft delete: hidden from lists, plate and tag released, history kept (B-18, B-26). */
   async remove(id: string, session?: ClientSession): Promise<Car | null> {
     return this.softDelete({ _id: new Types.ObjectId(id) }, session);
   }
@@ -227,7 +244,8 @@ export class CarsRepository {
       { ...filter, deletedAt: null },
       {
         $set: { deletedAt: new Date(), isActive: false },
-        $unset: { plateKey: 1 },
+        // B-26: the tag is released with the plate, so it can be paired again.
+        $unset: { plateKey: 1, nfcId: 1 },
       },
       { returnDocument: 'after', session },
     );

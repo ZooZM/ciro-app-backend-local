@@ -68,8 +68,7 @@ export interface PopulatedCarResponseDto {
   drivers: PopulatedUserResponseDto[];
   owner: PopulatedUserResponseDto;
   isGpsEnabled?: boolean;
-  gpsId?: string;
-  nfcId?: string;
+  // No `gpsId` / `nfcId`: drivers never get device ids (G-38).
   createdAt: Date;
   updatedAt: Date;
 }

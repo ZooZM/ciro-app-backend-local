@@ -17,6 +17,8 @@ import { FuelTypes } from '../../fuel-prices/enum/fuel-types-enum';
 import { OwnershipCategory } from '../enum/ownership-category.enum';
 import {
   CAR_TEXT_MAX_LENGTH,
+  DEVICE_ID_MAX_LENGTH,
+  DEVICE_ID_PATTERN,
   MAX_LIFETIME_KILOMETERS,
   MAX_TANK_CAPACITY_LITERS,
 } from '../consts/car.constants';
@@ -76,4 +78,20 @@ export class CreateCarDto {
   @IsEnum(OwnershipCategory)
   @IsOptional()
   ownershipCategory?: OwnershipCategory;
+
+  /**
+   * B-26: the UID of the car's NFC tag, scanned by the owner in the app.
+   * Optional; unique across live cars (409 FUEL_DEVICE_TAKEN). Stored trimmed
+   * and upper-cased, as lookups compare it (B-10). Inherited by the owner's
+   * create and update and by the admin routes.
+   */
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(DEVICE_ID_MAX_LENGTH)
+  @Matches(DEVICE_ID_PATTERN)
+  @IsOptional()
+  nfcId?: string;
 }

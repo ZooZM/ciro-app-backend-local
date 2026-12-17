@@ -697,6 +697,131 @@ describe('Ciro Fuel session (e2e)', () => {
     });
   });
 
+  describe('owner pairs the tag (B-26)', () => {
+    type CarBody = { data: { id: string; nfcId?: string } };
+    type ErrorBody = { error: string };
+    const carOf = (res: { body: unknown }) => (res.body as CarBody).data;
+    const errorOf = (res: { body: unknown }) => (res.body as ErrorBody).error;
+    const body = (
+      licensePlate: string,
+      over: Record<string, unknown> = {},
+    ) => ({
+      brand: 'Toyota',
+      model: 'Camry',
+      licensePlate,
+      vehicleCategory: 'sedan',
+      fuelType: 'gasoline_91',
+      lifeTimeKilometers: 1,
+      tankCapacity: 60,
+      ...over,
+    });
+
+    it('the owner creates a car with a scanned tag, stored upper-case, and fuels with it', async () => {
+      const res = await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body('BDE8001', { nfcId: ' 04b26a000001 ' }))
+        .expect(201);
+      expect(carOf(res).nfcId).toBe('04B26A000001');
+
+      const started = await start(owner, '04B26A000001').expect(201);
+      const id = carOf(started).id;
+      await request(server)
+        .post(`/payment-verification/${id}/cancel`)
+        .set(owner.auth)
+        .expect(200);
+    }, 60_000);
+
+    it('a tag on another car is 409 FUEL_DEVICE_TAKEN, on create and on update', async () => {
+      await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body('BDE8002', { nfcId: '04B26A000002' }))
+        .expect(201);
+
+      const onCreate = await request(server)
+        .post('/cars')
+        .set(stranger.auth)
+        .send(body('BDE8003', { nfcId: '04b26a000002' }))
+        .expect(409);
+      expect(errorOf(onCreate)).toBe('FUEL_DEVICE_TAKEN');
+
+      const other = await request(server)
+        .post('/cars')
+        .set(stranger.auth)
+        .send(body('BDE8004'))
+        .expect(201);
+      const onUpdate = await request(server)
+        .put(`/cars/${carOf(other).id}`)
+        .set(stranger.auth)
+        .send({ nfcId: '04B26A000002' })
+        .expect(409);
+      expect(errorOf(onUpdate)).toBe('FUEL_DEVICE_TAKEN');
+    });
+
+    it('the owner pairs a tag later with PUT and unpairs it with DELETE /cars/:id/tag', async () => {
+      const created = await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body('BDE8005'))
+        .expect(201);
+      const id = carOf(created).id;
+      expect(carOf(created).nfcId).toBeUndefined();
+
+      const paired = await request(server)
+        .put(`/cars/${id}`)
+        .set(owner.auth)
+        .send({ nfcId: '04B26A000005' })
+        .expect(200);
+      expect(carOf(paired).nfcId).toBe('04B26A000005');
+
+      // Only the main owner can unpair; strangers get 404.
+      await request(server)
+        .delete(`/cars/${id}/tag`)
+        .set(stranger.auth)
+        .expect(404);
+
+      const unpaired = await request(server)
+        .delete(`/cars/${id}/tag`)
+        .set(owner.auth)
+        .expect(200);
+      expect(carOf(unpaired).nfcId).toBeUndefined();
+      await start(owner, '04B26A000005').expect(404);
+
+      // The released tag can be paired with another car.
+      await request(server)
+        .post('/cars')
+        .set(stranger.auth)
+        .send(body('BDE8006', { nfcId: '04B26A000005' }))
+        .expect(201);
+    });
+
+    it('deleting a car releases its tag', async () => {
+      const created = await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body('BDE8007', { nfcId: '04B26A000007' }))
+        .expect(201);
+      await request(server)
+        .delete(`/cars/${carOf(created).id}`)
+        .set(owner.auth)
+        .expect(200);
+      await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body('BDE8008', { nfcId: '04B26A000007' }))
+        .expect(201);
+    });
+
+    it('rejects a tag outside the device id pattern with 400', async () => {
+      await request(server)
+        .post('/cars')
+        .set(owner.auth)
+        .send(body('BDE8009', { nfcId: '04 B2#' }))
+        .expect(400);
+    });
+  });
+
   describe('plate, tank and delete (B-17, B-18)', () => {
     const body = (over: Record<string, unknown> = {}) => ({
       brand: 'Toyota',
@@ -859,9 +984,17 @@ describe('Ciro Fuel session (e2e)', () => {
         .set(driver.auth)
         .expect(200);
       const mine = (
-        driving.body.data as { id: string; owner: { id: string } }[]
+        driving.body.data as {
+          id: string;
+          owner: { id: string };
+          nfcId?: string;
+          gpsId?: string;
+        }[]
       ).find((c) => c.id === car.id);
       expect(mine?.owner.id).toBe(owner.id);
+      // G-38: a driver never gets the tag id or the tracker id.
+      expect(mine).not.toHaveProperty('nfcId');
+      expect(mine).not.toHaveProperty('gpsId');
 
       const ok = await start(driver, car.tag).expect(201);
       await request(server)

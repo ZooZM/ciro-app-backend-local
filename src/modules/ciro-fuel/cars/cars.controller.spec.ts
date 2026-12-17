@@ -32,6 +32,8 @@ describe('CarsController', () => {
     removeDriver: jest.Mock;
     adminUpdate: jest.Mock;
     adminRemove: jest.Mock;
+    unpairTag: jest.Mock;
+    findDriving: jest.Mock;
   };
 
   const ownerId = '507f1f77bcf86cd799439011';
@@ -87,6 +89,8 @@ describe('CarsController', () => {
       removeDriver: jest.fn(),
       adminUpdate: jest.fn(),
       adminRemove: jest.fn(),
+      unpairTag: jest.fn(),
+      findDriving: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -178,6 +182,40 @@ describe('CarsController', () => {
       ownerId,
       updateCarDto,
     );
+  });
+
+  it('never sends the tag or tracker id to a driver on /cars/driving (G-38)', async () => {
+    carsService.findDriving.mockResolvedValue([
+      { ...car, nfcId: '04A2B3C4D5E6F7', gpsId: 'G-1' },
+    ]);
+
+    const [driven] = await controller.findDrivingWithOwner(req);
+
+    expect(driven).not.toHaveProperty('nfcId');
+    expect(driven).not.toHaveProperty('gpsId');
+    expect(driven.id).toBe(carId.toHexString());
+  });
+
+  it("unpairs the tag of the caller's car (B-26)", async () => {
+    carsService.unpairTag.mockResolvedValue(car);
+
+    await expect(controller.unpairTag(req, 'car-id')).resolves.toEqual(
+      CarMapper.toResponseDto(car),
+    );
+    expect(carsService.unpairTag).toHaveBeenCalledWith('car-id', ownerId);
+  });
+
+  it('creates a car with the tag the owner scanned (B-26)', async () => {
+    carsService.create.mockResolvedValue({ ...car, nfcId: '04A2B3C4D5E6F7' });
+    const withTag = { ...createMyCarDto, nfcId: '04A2B3C4D5E6F7' };
+
+    const res = await controller.create(req, withTag);
+
+    expect(carsService.create).toHaveBeenCalledWith({
+      ...withTag,
+      owner: ownerId,
+    });
+    expect(res.nfcId).toBe('04A2B3C4D5E6F7');
   });
 
   it("removes a driver from the caller's car", async () => {

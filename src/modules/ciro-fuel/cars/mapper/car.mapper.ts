@@ -51,6 +51,11 @@ export class CarMapper {
     return restricted;
   }
 
+  /**
+   * B-05 `GET /cars/driving`: the caller drives these cars, so the device
+   * ids are left out. `nfcId` starts fueling and is never sent to a driver
+   * (G-38); the main owner reads it from `/cars/me` and `/cars/:id`.
+   */
   static toPopulatedResponseDto(entity: Car): PopulatedCarResponseDto {
     const drivers = entity.drivers ?? [];
     return {
@@ -66,8 +71,6 @@ export class CarMapper {
       image: entity.image,
       isActive: entity.isActive,
       isGpsEnabled: entity.isGpsEnabled,
-      gpsId: entity.gpsId,
-      nfcId: entity.nfcId,
       createdAt: entity.createdAt,
       updatedAt: entity.updatedAt,
       owner: this.toPopulatedUserResponseDto(entity.owner),
